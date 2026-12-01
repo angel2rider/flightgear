@@ -15,7 +15,11 @@ on:
 
 env:
   EMSDK_VERSION: '3.1.74'
-  OSG_TAG: 'OpenSceneGraph-3.6.5'
+  # SimGear refuses upstream OpenSceneGraph outright: it checks for
+  # OPENSCENEGRAPH_FG_MAJOR_VERSION and an exact version match against its own,
+  # so the port must build FlightGear's OSG fork, not the release tarball.
+  OSG_REPO: 'https://gitlab.com/flightgear/openscenegraph.git'
+  OSG_BRANCH: 'next'
   # Shared emcc port flags: Emscripten resolves these at link time.
   PORT_FLAGS: '-sUSE_ZLIB=1 -sUSE_LIBPNG=1 -sUSE_LIBJPEG=1 -sUSE_FREETYPE=1 -sUSE_SDL=2'
 
@@ -44,18 +48,21 @@ jobs:
         uses: actions/cache@v4
         with:
           path: osg-install
-          key: osg-wasm-${{ env.OSG_TAG }}-emsdk${{ env.EMSDK_VERSION }}-v3
+          key: osg-wasm-fg-${{ env.OSG_BRANCH }}-emsdk${{ env.EMSDK_VERSION }}-v1
 
       - name: Build OpenSceneGraph
         if: steps.osg-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch "${OSG_TAG}" https://github.com/openscenegraph/OpenSceneGraph.git osg-src
+          git clone --depth 1 --branch "${OSG_BRANCH}" "${OSG_REPO}" osg-src
+          grep -n 'OPENSCENEGRAPH_FG_MAJOR_VERSION' osg-src/CMakeLists.txt | head -2
 
-          # OSG 3.6.5 still uses std::mem_fun_ref / std::ptr_fun / std::not1,
-          # all removed in C++17, so modern libc++ rejects it unpatched.
-          git -C osg-src apply "$GITHUB_WORKSPACE/wasm/patches/osg-cxx17-compat.patch"
-          grep -n 'n.unmark' osg-src/src/osgUtil/tristripper/include/detail/graph_array.h
+          # The FlightGear fork already replaced std::mem_fun_ref, but obj.cpp
+          # still calls std::ptr_fun/std::not1, removed in C++17.
+          # wasm/patches/osg-cxx17-compat.patch is the equivalent fix for the
+          # upstream 3.6.5 tarball, kept for upstreaming.
+          git -C osg-src apply "$GITHUB_WORKSPACE/wasm/patches/osg-ptr-fun.patch"
+          grep -n 'notSpace' osg-src/src/osgPlugins/obj/obj.cpp
 
           mkdir -p osg-build
           cd osg-build

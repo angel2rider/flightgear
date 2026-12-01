@@ -53,8 +53,27 @@ try {
 
 // The wasm module compiles a large OSG build; give it room. Poll rather than
 // sleeping the full budget so a fast success exits early.
+//
+// Module.print is wired to the page's log panel, not to console, so the
+// success marker has to be read out of the DOM as well.
+async function pollForRenderLoop() {
+    try {
+        const domText = await page.evaluate(
+            () => document.getElementById('lines')?.textContent ?? '',
+        );
+        if (domText.includes('M0 OK') || domText.includes('entering render loop')) {
+            sawRenderLoop = true;
+            transcript.push('[dom] found M0 OK marker in the page log');
+        }
+    } catch (e) {
+        // Page may be navigating; retry on the next tick.
+    }
+}
+
 const deadline = Date.now() + WAIT_MS;
 while (Date.now() < deadline && !sawRenderLoop) {
+    await pollForRenderLoop();
+    if (sawRenderLoop) break;
     await page.waitForTimeout(500);
 }
 

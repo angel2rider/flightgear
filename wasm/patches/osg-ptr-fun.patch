@@ -1,0 +1,18 @@
+diff --git a/src/osgPlugins/obj/obj.cpp b/src/osgPlugins/obj/obj.cpp
+index 859add6..e3b471c 100644
+--- a/src/osgPlugins/obj/obj.cpp
++++ b/src/osgPlugins/obj/obj.cpp
+@@ -37,9 +37,11 @@ using namespace obj;
+ 
+ static std::string strip( const std::string& ss )
+ {
++    // std::ptr_fun / std::not1 were removed in C++17; use a predicate instead.
++    auto notSpace = []( unsigned char c ) { return !std::isspace( c ); };
+     std::string result;
+-    result.assign( std::find_if( ss.begin(), ss.end(), std::not1( std::ptr_fun< int, int >( isspace ) ) ),
+-                   std::find_if( ss.rbegin(), ss.rend(), std::not1( std::ptr_fun< int, int >( isspace ) ) ).base() );
++    result.assign( std::find_if( ss.begin(), ss.end(), notSpace ),
++                   std::find_if( ss.rbegin(), ss.rend(), notSpace ).base() );
+     return( result );
+ }
+ 
