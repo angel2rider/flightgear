@@ -80,6 +80,18 @@ while (Date.now() < deadline && !sawRenderLoop) {
     await page.waitForTimeout(500);
 }
 
+// Capture the page's own log panel verbatim: Module.print goes there rather
+// than to console, so this is the real evidence of what the wasm module did.
+try {
+    const panelText = await page.evaluate(
+        () => document.getElementById('lines')?.textContent ?? '',
+    );
+    writeFileSync(`${OUT}/page-log.txt`, panelText.trim() + '\n');
+    transcript.push(`[page-log] ${panelText.trim().split('\n').length} line(s) captured`);
+} catch (e) {
+    transcript.push(`[page-log] unavailable: ${e}`);
+}
+
 await page.screenshot({ path: `${OUT}/screenshot.png`, fullPage: false });
 
 // Pull the GL strings straight from the page as independent evidence.

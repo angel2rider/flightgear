@@ -311,6 +311,7 @@ jobs:
             smoke/smoke.data
             smoke/screenshot.png
             smoke/console.log
+            smoke/page-log.txt
             smoke/result.json
             http.log
           retention-days: 7
@@ -576,6 +577,7 @@ jobs:
             m1/core.js
             m1/core.wasm
             m1/console.log
+            m1/page-log.txt
             m1/result.json
             m1-http.log
           retention-days: 7
