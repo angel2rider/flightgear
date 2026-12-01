@@ -12,6 +12,9 @@ import { writeFileSync } from 'node:fs';
 const URL = process.env.SMOKE_URL || 'http://127.0.0.1:8099/smoke.html';
 const OUT = process.env.SMOKE_OUT || 'smoke';
 const WAIT_MS = Number(process.env.SMOKE_WAIT_MS || 45000);
+// Marker printed by the target page once it is running (M0: render loop,
+// M1: frame loop).
+const MARKER = process.env.SMOKE_MARKER || 'M0 OK';
 
 const transcript = [];
 let sawRenderLoop = false;
@@ -61,9 +64,9 @@ async function pollForRenderLoop() {
         const domText = await page.evaluate(
             () => document.getElementById('lines')?.textContent ?? '',
         );
-        if (domText.includes('M0 OK') || domText.includes('entering render loop')) {
+        if (domText.includes(MARKER)) {
             sawRenderLoop = true;
-            transcript.push('[dom] found M0 OK marker in the page log');
+            transcript.push(`[dom] found marker "${MARKER}" in the page log`);
         }
     } catch (e) {
         // Page may be navigating; retry on the next tick.
@@ -122,7 +125,7 @@ console.log(`reachedRenderLoop = ${sawRenderLoop}`);
 console.log(`webgl2 = ${JSON.stringify(glInfo)}`);
 
 if (!sawRenderLoop) {
-    console.error('M0 FAILED: the wasm module never reached its render loop');
+    console.error(`FAILED: the wasm module never printed "${MARKER}"`);
     process.exit(1);
 }
-console.log('M0 PASSED: wasm + OSG built a scene graph and entered the render loop');
+console.log(`PASSED: the wasm module reported "${MARKER}"`);

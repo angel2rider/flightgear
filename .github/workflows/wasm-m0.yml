@@ -383,10 +383,24 @@ jobs:
           ninja SimGearCore FGExpat 2>&1 | tee -a ../sg-headless-build.log
           ls -la simgear/libSimGearCore.a 3rdparty/expat/libFGExpat.a
 
+      - name: Install SimGear headless
+        run: |
+          set -o pipefail
+          cd sg-headless
+          ninja install
+          find ../sg-headless-install -maxdepth 2 | head -20
+
       - name: Collect built libraries
         if: always()
         run: |
           find sg-headless -name '*.a' -printf '%p %s\n' | sort | head -40
+
+      - name: Upload SimGear headless install
+        uses: actions/upload-artifact@v4
+        with:
+          name: simgear-headless-install
+          path: sg-headless-install
+          retention-days: 7
 
       - name: Upload headless logs and libs
         if: always()
@@ -462,4 +476,90 @@ jobs:
           path: |
             simgear-configure.log
             simgear-build.log
+          retention-days: 7
+
+  m1-core:
+    name: M1 core (property tree + subsystems) in a browser
+    # Links libSimGearCore.a into a wasm module and drives SGSubsystemMgr from
+    # requestAnimationFrame. No OSG, no Qt, no rendering: this is the simulated
+    # world FlightGear's FDM and systems build on.
+    runs-on: ubuntu-22.04
+    needs: [deps, simgear-headless]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Emscripten ${{ env.EMSDK_VERSION }}
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+
+      - name: Fetch SimGear headless install
+        uses: actions/download-artifact@v4
+        with:
+          name: simgear-headless-install
+          path: sg-install
+
+      - name: Fetch wasm deps
+        uses: actions/download-artifact@v4
+        with:
+          name: wasm-deps
+          path: deps-install
+
+      - name: Build M1 core harness
+        run: |
+          set -euo pipefail
+          mkdir -p m1
+          em++ wasm/m1/core.cxx \
+               wasm/shim/getrandom.c \
+               wasm/shim/pthread_setname_np.c \
+               ${PORT_FLAGS} \
+               -sALLOW_MEMORY_GROWTH=1 \
+               -sINITIAL_MEMORY=268435456 \
+               -sSTACK_SIZE=5242880 \
+               -sEXPORTED_RUNTIME_METHODS=ccall,cwrap \
+               --shell-file wasm/m1/index.html \
+               -O1 \
+               -Isg-install/include \
+               -o m1/core.html \
+               -Lsg-install/lib -lSimGearCore \
+               deps-install/lib/liblzma.a \
+               deps-install/lib/libcares.a \
+               deps-install/lib/libcurl.a
+          ls -la m1
+
+      - name: Install headless browser
+        run: |
+          set -euo pipefail
+          npm init -y >/dev/null 2>&1 || true
+          npm install playwright@1.47.2
+          npx playwright install --with-deps chromium
+
+      - name: Run M1 core in the browser
+        env:
+          SMOKE_URL: http://127.0.0.1:8101/core.html
+          SMOKE_OUT: m1
+          SMOKE_MARKER: 'M1 OK'
+          SMOKE_WAIT_MS: '30000'
+        run: |
+          set -euo pipefail
+          (cd m1 && python3 -m http.server 8101 --bind 127.0.0.1 >../m1-http.log 2>&1 &)
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8101/core.html >/dev/null && break
+            sleep 1
+          done
+          node wasm/smoke/capture.mjs
+
+      - name: Upload M1 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m1-core
+          path: |
+            m1/core.html
+            m1/core.js
+            m1/core.wasm
+            m1/console.log
+            m1/result.json
+            m1-http.log
           retention-days: 7
