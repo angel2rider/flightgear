@@ -1,0 +1,109 @@
+// capture.mjs — headless harness for the M0 smoke test.
+//
+// Loads the built page in Chromium (SwiftShader-backed WebGL2), collects all
+// console output and page errors, waits for the render loop to report in, and
+// writes a screenshot so the result can be inspected without a GPU.
+//
+// Exit code 0 only if the wasm module actually reached its render loop.
+
+import { chromium } from 'playwright';
+import { writeFileSync } from 'node:fs';
+
+const URL = process.env.SMOKE_URL || 'http://127.0.0.1:8099/smoke.html';
+const OUT = process.env.SMOKE_OUT || 'smoke';
+const WAIT_MS = Number(process.env.SMOKE_WAIT_MS || 45000);
+
+const transcript = [];
+let sawRenderLoop = false;
+
+const browser = await chromium.launch({
+    args: [
+        '--use-gl=angle',
+        '--use-angle=swiftshader',
+        '--enable-unsafe-swiftshader',
+        '--ignore-gpu-blocklist',
+        '--enable-webgl',
+        '--disable-gpu-sandbox',
+    ],
+});
+
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+
+page.on('console', (msg) => {
+    const line = `[${msg.type()}] ${msg.text()}`;
+    transcript.push(line);
+    if (msg.text().includes('M0 OK') || msg.text().includes('entering render loop')) {
+        sawRenderLoop = true;
+    }
+});
+page.on('pageerror', (err) => {
+    transcript.push(`[pageerror] ${err.message}`);
+});
+page.on('requestfailed', (req) => {
+    transcript.push(`[requestfailed] ${req.url()} ${req.failure()?.errorText ?? ''}`);
+});
+
+let navError = null;
+try {
+    await page.goto(URL, { waitUntil: 'load', timeout: 60000 });
+} catch (e) {
+    navError = String(e);
+    transcript.push(`[navigation] ${navError}`);
+}
+
+// The wasm module compiles a large OSG build; give it room. Poll rather than
+// sleeping the full budget so a fast success exits early.
+const deadline = Date.now() + WAIT_MS;
+while (Date.now() < deadline && !sawRenderLoop) {
+    await page.waitForTimeout(500);
+}
+
+await page.screenshot({ path: `${OUT}/screenshot.png`, fullPage: false });
+
+// Pull the GL strings straight from the page as independent evidence.
+let glInfo = null;
+try {
+    glInfo = await page.evaluate(() => {
+        const probe = document.createElement('canvas').getContext('webgl2');
+        if (!probe) return { webgl2: false };
+        const dbg = probe.getExtension('WEBGL_debug_renderer_info');
+        return {
+            webgl2: true,
+            version: probe.getParameter(probe.VERSION),
+            vendor: dbg ? probe.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : probe.getParameter(probe.VENDOR),
+            renderer: dbg ? probe.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : probe.getParameter(probe.RENDERER),
+        };
+    });
+} catch (e) {
+    transcript.push(`[glprobe] ${e}`);
+}
+
+writeFileSync(`${OUT}/console.log`, transcript.join('\n') + '\n');
+writeFileSync(
+    `${OUT}/result.json`,
+    JSON.stringify(
+        {
+            url: URL,
+            reachedRenderLoop: sawRenderLoop,
+            navigationError: navError,
+            webgl2Context: glInfo,
+            consoleLines: transcript.length,
+        },
+        null,
+        2,
+    ) + '\n',
+);
+
+await browser.close();
+
+console.log('---- transcript ----');
+console.log(transcript.join('\n'));
+console.log('---- summary ----');
+console.log(`reachedRenderLoop = ${sawRenderLoop}`);
+console.log(`webgl2 = ${JSON.stringify(glInfo)}`);
+
+if (!sawRenderLoop) {
+    console.error('M0 FAILED: the wasm module never reached its render loop');
+    process.exit(1);
+}
+console.log('M0 PASSED: wasm + OSG built a scene graph and entered the render loop');

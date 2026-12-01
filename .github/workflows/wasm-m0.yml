@@ -1,0 +1,233 @@
+name: wasm-m0
+
+# M0 of the browser port: prove that Emscripten -> OpenSceneGraph (GLES2) ->
+# WebGL2 works for the exact stack FlightGear needs, before touching src/.
+#
+# Heavy compilation runs here rather than on the development machine.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [next]
+    paths:
+      - 'wasm/**'
+      - '.github/workflows/wasm-m0.yml'
+
+env:
+  EMSDK_VERSION: '3.1.74'
+  OSG_TAG: 'OpenSceneGraph-3.6.5'
+  # Shared emcc port flags: Emscripten resolves these at link time.
+  PORT_FLAGS: '-sUSE_ZLIB=1 -sUSE_LIBPNG=1 -sUSE_LIBJPEG=1 -sUSE_FREETYPE=1 -sUSE_SDL=2'
+
+jobs:
+  osg:
+    name: OpenSceneGraph (GLES2) -> wasm
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Emscripten ${{ env.EMSDK_VERSION }}
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+
+      - name: Report toolchain
+        run: |
+          emcc --version | head -2
+          cmake --version | head -1
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build
+
+      - name: Cache OSG install
+        id: osg-cache
+        uses: actions/cache@v4
+        with:
+          path: osg-install
+          key: osg-wasm-${{ env.OSG_TAG }}-emsdk${{ env.EMSDK_VERSION }}-v1
+
+      - name: Build OpenSceneGraph
+        if: steps.osg-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "${OSG_TAG}" https://github.com/openscenegraph/OpenSceneGraph.git osg-src
+
+          # OSG 3.6.5 uses std::mem_fun_ref, removed in C++17. Modern libc++
+          # (Emscripten) rejects it, so the build cannot succeed unpatched.
+          sed -i 's|std::for_each(G.begin(), G.end(), std::mem_fun_ref(&graph_array<N>::node::unmark));|std::for_each(G.begin(), G.end(), [](typename graph_array<N>::node \&n) { n.unmark(); });|' \
+            osg-src/src/osgUtil/tristripper/include/detail/graph_array.h
+          grep -n 'n.unmark' osg-src/src/osgUtil/tristripper/include/detail/graph_array.h
+
+          mkdir -p osg-build
+          cd osg-build
+          emcmake cmake ../osg-src \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/../osg-install" \
+            -DOPENGL_PROFILE=GLES2 \
+            -DOSG_WINDOWING_SYSTEM=None \
+            -DEGL_LIBRARY=GL \
+            -DOSG_GL1_AVAILABLE=OFF \
+            -DOSG_GL2_AVAILABLE=OFF \
+            -DOSG_GLES1_AVAILABLE=OFF \
+            -DOSG_GLES2_AVAILABLE=ON \
+            -DOSG_GLES3_AVAILABLE=OFF \
+            -DBUILD_OSG_APPLICATIONS=OFF \
+            -DBUILD_OSG_EXAMPLES=OFF \
+            -DDYNAMIC_OPENSCENEGRAPH=OFF \
+            -DDYNAMIC_OPENTHREADS=OFF \
+            -D_OPENTHREADS_ATOMIC_USE_GCC_BUILTINS_EXITCODE=0 \
+            -DCMAKE_DISABLE_FIND_PACKAGE_CURL=1 \
+            -DCMAKE_DISABLE_FIND_PACKAGE_DCMTK=1 \
+            -DCMAKE_DISABLE_FIND_PACKAGE_GStreamer=1 \
+            -DCMAKE_DISABLE_FIND_PACKAGE_Jasper=1 \
+            -DCMAKE_DISABLE_FIND_PACKAGE_FFmpeg=1 \
+            -DCMAKE_DISABLE_FIND_PACKAGE_GLIB=1 \
+            -DCMAKE_DISABLE_FIND_PACKAGE_TIFF=1 \
+            -DCMAKE_DISABLE_FIND_PACKAGE_GDAL=1 \
+            -DCMAKE_C_FLAGS="-O2 ${PORT_FLAGS}" \
+            -DCMAKE_CXX_FLAGS="-O2 ${PORT_FLAGS}"
+          ninja -j"$(nproc)"
+          ninja install
+
+      - name: Verify installed libraries
+        run: |
+          set -euo pipefail
+          ls -la osg-install/lib | head -40
+          test -f osg-install/lib/libosg.a
+          test -f osg-install/lib/libosgViewer.a
+          test -f osg-install/lib/libosgGA.a
+          echo "OSG wasm libs present"
+
+      - name: Upload OSG wasm install
+        uses: actions/upload-artifact@v4
+        with:
+          name: osg-install
+          path: osg-install
+          retention-days: 7
+
+  smoke:
+    name: M0 smoke test render
+    runs-on: ubuntu-22.04
+    needs: osg
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Emscripten ${{ env.EMSDK_VERSION }}
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+
+      - name: Fetch OSG wasm install
+        uses: actions/download-artifact@v4
+        with:
+          name: osg-install
+          path: osg-install
+
+      - name: Build smoke test
+        run: |
+          set -euo pipefail
+          mkdir -p smoke
+          # em++ (not emcc) so the C++ runtime, including operator new, is linked.
+          em++ wasm/smoke/smoke.cxx \
+            ${PORT_FLAGS} \
+            -sMIN_WEBGL_VERSION=2 \
+            -sMAX_WEBGL_VERSION=2 \
+            -sALLOW_MEMORY_GROWTH=1 \
+            -sINITIAL_MEMORY=268435456 \
+            -sSTACK_SIZE=5242880 \
+            -sFORCE_FILESYSTEM=1 \
+            -sEXPORTED_RUNTIME_METHODS=ccall,cwrap \
+            --shell-file wasm/smoke/index.html \
+            -O1 -DGL_GLEXT_PROTOTYPES \
+            -Iosg-install/include \
+            -Losg-install/lib \
+            -o smoke/smoke.html \
+            -losgViewer -losgDB -losgGA -losgUtil -losgText -losg -lOpenThreads
+          ls -la smoke
+
+      - name: Install headless browser
+        run: |
+          set -euo pipefail
+          npm init -y >/dev/null 2>&1 || true
+          npm install playwright@1.47.2
+          npx playwright install --with-deps chromium
+
+      - name: Serve and render
+        env:
+          SMOKE_URL: http://127.0.0.1:8099/smoke.html
+          SMOKE_OUT: smoke
+        run: |
+          set -euo pipefail
+          (cd smoke && python3 -m http.server 8099 --bind 127.0.0.1 >../http.log 2>&1 &)
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8099/smoke.html >/dev/null && break
+            sleep 1
+          done
+          node wasm/smoke/capture.mjs
+
+      - name: Upload render evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m0-render
+          path: |
+            smoke/smoke.html
+            smoke/smoke.js
+            smoke/smoke.wasm
+            smoke/smoke.data
+            smoke/screenshot.png
+            smoke/console.log
+            smoke/result.json
+            http.log
+          retention-days: 7
+
+  simgear:
+    name: SimGear -> wasm (exploratory)
+    runs-on: ubuntu-22.04
+    needs: osg
+    # Expected to need real porting work; keep it from blocking the M0 signal.
+    continue-on-error: true
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Emscripten ${{ env.EMSDK_VERSION }}
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+
+      - name: Fetch OSG wasm install
+        uses: actions/download-artifact@v4
+        with:
+          name: osg-install
+          path: osg-install
+
+      - name: Attempt SimGear cross-build
+        run: |
+          set -uo pipefail
+          git clone --depth 1 --branch next https://gitlab.com/flightgear/simgear.git simgear-src
+          mkdir -p simgear-build && cd simgear-build
+          emcmake cmake ../simgear-src \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/../osg-install" \
+            -DOpenSceneGraph_DIR="$PWD/../osg-install/lib/cmake/OpenSceneGraph" \
+            -DENABLE_SIMGEAR_EXPERIMENTAL=OFF \
+            -DCMAKE_C_FLAGS="-O2 ${PORT_FLAGS}" \
+            -DCMAKE_CXX_FLAGS="-O2 ${PORT_FLAGS}" \
+            2>&1 | tee ../simgear-configure.log
+          ninja -j"$(nproc)" 2>&1 | tee ../simgear-build.log || true
+          echo "---- first errors ----"
+          grep -m40 -E 'error:|FAILED' ../simgear-configure.log ../simgear-build.log || echo "(no compiler errors yet)"
+
+      - name: Upload SimGear logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simgear-wasm-attempt
+          path: |
+            simgear-configure.log
+            simgear-build.log
+          retention-days: 7
