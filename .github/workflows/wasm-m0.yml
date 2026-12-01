@@ -17,6 +17,7 @@ env:
   EMSDK_VERSION: '3.1.74'
   LZMA_VERSION: '5.4.6'
   CURL_VERSION: '8.11.1'
+  CARES_VERSION: '1.34.4'
   # SimGear refuses upstream OpenSceneGraph outright: it checks for
   # OPENSCENEGRAPH_FG_MAJOR_VERSION and an exact version match against its own,
   # so the port must build FlightGear's OSG fork, not the release tarball.
@@ -27,7 +28,7 @@ env:
 
 jobs:
   deps:
-    name: wasm deps (liblzma, libcurl)
+    name: wasm deps (liblzma, libcurl, c-ares)
     # SimGear does find_package(LibLZMA REQUIRED) with no toggle, and Emscripten
     # has no liblzma port, so it has to be cross-compiled first.
     runs-on: ubuntu-22.04
@@ -45,7 +46,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: deps-install
-          key: wasm-deps-lzma${{ env.LZMA_VERSION }}-curl${{ env.CURL_VERSION }}-emsdk${{ env.EMSDK_VERSION }}-v2
+          key: wasm-deps-lzma${{ env.LZMA_VERSION }}-curl${{ env.CURL_VERSION }}-cares${{ env.CARES_VERSION }}-emsdk${{ env.EMSDK_VERSION }}-v3
 
       - name: Build liblzma for wasm
         if: steps.deps-cache.outputs.cache-hit != 'true'
@@ -114,6 +115,25 @@ jobs:
           emmake make -j"$(nproc)"
           emmake make install
           ls -la "$GITHUB_WORKSPACE/deps-install/lib" "$GITHUB_WORKSPACE/deps-install/include"
+
+      - name: Build c-ares for wasm
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          # SimGear requires c-ares >= 1.17 for async DNS (simgear/io).
+          curl -fsSL -o cares.tar.gz "https://github.com/c-ares/c-ares/releases/download/v${CARES_VERSION}/c-ares-${CARES_VERSION}.tar.gz"
+          tar xf cares.tar.gz
+          cd "c-ares-${CARES_VERSION}"
+          emconfigure ./configure \
+            --prefix="$GITHUB_WORKSPACE/deps-install" \
+            --disable-shared \
+            --enable-static \
+            --disable-tests \
+            --disable-debug \
+            --disable-warnings
+          emmake make -j"$(nproc)"
+          emmake make install
+          ls -la "$GITHUB_WORKSPACE/deps-install/lib"
 
       - name: Upload wasm deps
         uses: actions/upload-artifact@v4
