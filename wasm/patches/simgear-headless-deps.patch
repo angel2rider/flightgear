@@ -1,0 +1,17 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index af4ae11..7bd56ac 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -454,7 +454,11 @@ include(CheckCXXFeatures)
+ 
+ add_definitions(-DHAVE_CONFIG_H)
+ 
+-find_package(Pango REQUIRED)
++if (NOT SIMGEAR_HEADLESS)
++  # Only the canvas (SimGearScene) uses Pango, and canvas is not built in
++  # headless configurations, so do not require it there.
++  find_package(Pango REQUIRED)
++endif()
+ 
+ # configure a header file to pass some of the CMake settings
+ # to the source code

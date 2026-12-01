@@ -315,12 +315,23 @@ jobs:
         run: |
           set -uo pipefail
           git clone --depth 1 --branch next https://gitlab.com/flightgear/simgear.git simgear-src
+          # Pango is only needed by canvas (SimGearScene), which headless builds
+          # do not compile. Patch the unconditional requirement away.
+          git -C simgear-src apply "$GITHUB_WORKSPACE/wasm/patches/simgear-headless-deps.patch"
           mkdir -p sg-headless && cd sg-headless
           emcmake cmake ../simgear-src \
             -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$PWD/../sg-headless-install" \
             -DSIMGEAR_HEADLESS=ON \
+            -DENABLE_SOUND=OFF \
+            -DENABLE_CYCLONE=OFF \
+            -DENABLE_TESTS=OFF \
+            -DENABLE_PKGUTIL=OFF \
+            -DENABLE_VIDEO_RECORD=OFF \
+            -DENABLE_GDAL=OFF \
+            -DENABLE_SIMD=OFF \
+            -DSIMGEAR_SHARED=OFF \
             -DCMAKE_PREFIX_PATH="$PWD/../deps-install" \
             -DLIBLZMA_INCLUDE_DIR="$PWD/../deps-install/include" \
             -DLIBLZMA_LIBRARY="$PWD/../deps-install/lib/liblzma.a" \
