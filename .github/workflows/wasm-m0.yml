@@ -192,6 +192,62 @@ jobs:
             http.log
           retention-days: 7
 
+  simgear-headless:
+    name: SimGear headless -> wasm (M1 foundation)
+    # No OSG, no graphics: property tree, math, timing and the subsystem manager.
+    # This is what M1 (headless flight core) actually needs.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Emscripten ${{ env.EMSDK_VERSION }}
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+
+      - name: Configure SimGear headless
+        run: |
+          set -uo pipefail
+          git clone --depth 1 --branch next https://gitlab.com/flightgear/simgear.git simgear-src
+          mkdir -p sg-headless && cd sg-headless
+          emcmake cmake ../simgear-src \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/../sg-headless-install" \
+            -DSIMGEAR_HEADLESS=ON \
+            -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
+            -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
+            -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
+            -DCMAKE_C_FLAGS="-O2 ${PORT_FLAGS}" \
+            -DCMAKE_CXX_FLAGS="-O2 ${PORT_FLAGS} -Wno-register -Wno-deprecated-declarations" \
+            2>&1 | tee ../sg-headless-configure.log
+          echo "CONFIGURE_EXIT=${PIPESTATUS[0]}" | tee -a ../sg-headless-configure.log
+
+      - name: Build SimGear headless
+        run: |
+          set -uo pipefail
+          cd sg-headless
+          ninja -k 0 -j"$(nproc)" 2>&1 | tee ../sg-headless-build.log || true
+          ninja -j"$(nproc)" 2>&1 | tail -5 | tee -a ../sg-headless-build.log || true
+          echo "---- error summary ----"
+          grep -m60 -oE '(FAILED: [^ ]+|error: [^\n]{0,140})' ../sg-headless-build.log | sort -u | head -60 || echo "(none)"
+
+      - name: Collect built libraries
+        if: always()
+        run: |
+          find sg-headless -name '*.a' -printf '%p %s\n' | sort | head -40
+
+      - name: Upload headless logs and libs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simgear-headless
+          path: |
+            sg-headless-configure.log
+            sg-headless-build.log
+          retention-days: 7
+
   simgear:
     name: SimGear -> wasm (exploratory)
     runs-on: ubuntu-22.04
@@ -218,11 +274,15 @@ jobs:
           set -uo pipefail
           git clone --depth 1 --branch next https://gitlab.com/flightgear/simgear.git simgear-src
           mkdir -p simgear-build && cd simgear-build
-          # OSG ships no CMake package config, so drive the module-mode finders
-          # through the search paths instead of a config directory.
+          # Emscripten's toolchain sets CMAKE_FIND_ROOT_PATH_MODE_* to ONLY, which
+          # hides everything outside the sysroot. Without BOTH, find_package
+          # cannot see the OSG install at all.
           emcmake cmake ../simgear-src \
             -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
+            -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
+            -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
             -DCMAKE_PREFIX_PATH="$PWD/../osg-install" \
             -DCMAKE_LIBRARY_PATH="$PWD/../osg-install/lib" \
             -DCMAKE_INCLUDE_PATH="$PWD/../osg-install/include" \
