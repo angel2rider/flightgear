@@ -75,6 +75,41 @@ The wasm module is ~2.0 MB and builds with a single `em++` link.
 
 CI workflow: https://github.com/angel2rider/flightgear/actions/workflows/wasm-m0.yml
 
+## M1 result (measured) — PASSED
+
+`wasm/m1/core.cxx` links `libSimGearCore.a` into a wasm module and drives
+`SGSubsystemMgr` from `requestAnimationFrame`. Headless Chromium output:
+
+    M1 property tree: root child count = 1
+    M1 property tree: /sim/aircraft = c172p
+    M1 property tree: /sim/aircraft-database/version = 7
+    M1 subsystem mgr: lookup of 'integrator' succeeded
+    M1 OK: entering frame loop
+    M1 property tree: /sim/position/altitude-ft = 1020.187
+    M1 subsystem mgr: 62 updates, sim time 1.009 s
+    M1 listener fired 62 times, last 1020.187
+    M1 frames: 62 over 1.01 s wall
+
+The integrator starts at 1000 ft with 20 ft/s vertical speed; after 1.009 s of
+simulated time it reads 1020.187 ft, exactly 20.18 ft of climb. Property
+listeners fire once per update. The simulated world steps correctly in a
+browser at ~61 fps.
+
+**This means flight dynamics and systems code has somewhere to live.**
+
+## SimGear headless: what it took
+
+| Step | Change |
+|---|---|
+| `LibLZMA` | no Emscripten port — cross-built xz 5.4.6 |
+| `CURL` | hard `REQUIRED`, wrong transport for a browser — cross-built a minimal static libcurl |
+| `c-ares` | required >= 1.17 — cross-built; its CLI tools need `getrandom`, which Emscripten lacks |
+| `Pango` | only used by canvas — made conditional on non-headless |
+| canvas dir | traversed even in headless, pulling in scene-only targets — skipped when headless |
+| expat entropy | bundled expat aborts without an entropy source — define `HAVE_GETENTROPY` |
+| `strerror_r` | `_GNU_SOURCE` is defined but returns `int` (musl-style) — select by overload |
+| **threads** | **log stream is an `SGThread`; the first `SG_LOG` constructs a `std::thread`. Without `-pthread` the module aborts.** The library must be built with `-pthread`, and pages must be served with **COOP/COEP** so `SharedArrayBuffer` exists |
+
 ## Porting findings (these will bite again in M1/M2)
 
 1. **`std::mem_fun_ref` / `std::ptr_fun` / `std::not1` are gone in C++17.**
