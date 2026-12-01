@@ -57,3 +57,24 @@ index 87e8716..bba2551 100644
 +      SimGearScene
 +    )
 +endif()
+diff --git a/simgear/misc/strutils.cxx b/simgear/misc/strutils.cxx
+index e484773..afd975c 100644
+--- a/simgear/misc/strutils.cxx
++++ b/simgear/misc/strutils.cxx
+@@ -1324,7 +1324,15 @@ std::string error_string(int errnum)
+   // Always makes the string in 'buf' null-terminated
+   retcode = strerror_s(buf, sizeof(buf), errnum);
+ #elif defined(_GNU_SOURCE)
+-  return std::string(strerror_r(errnum, buf, sizeof(buf)));
++  // _GNU_SOURCE is defined by glibc, musl and Emscripten alike, but only glibc
++  // provides the GNU strerror_r that returns char*. Musl and Emscripten return
++  // int like POSIX, so decide on the actual return type.
++  const auto strerr_result = strerror_r(errnum, buf, sizeof(buf));
++  if constexpr (std::is_same_v<decltype(strerr_result), char*>) {
++    return std::string(strerr_result);
++  } else {
++    return std::string(buf);
++  }
+ #elif (_POSIX_C_SOURCE >= 200112L) || defined(SG_MAC) || defined(__FreeBSD__) || defined(__OpenBSD__)
+   int retcode;
+   // POSIX.1-2001 and POSIX.1-2008
