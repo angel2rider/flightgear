@@ -15,6 +15,7 @@ on:
 
 env:
   EMSDK_VERSION: '3.1.74'
+  LZMA_VERSION: '5.4.6'
   # SimGear refuses upstream OpenSceneGraph outright: it checks for
   # OPENSCENEGRAPH_FG_MAJOR_VERSION and an exact version match against its own,
   # so the port must build FlightGear's OSG fork, not the release tarball.
@@ -24,6 +25,56 @@ env:
   PORT_FLAGS: '-sUSE_ZLIB=1 -sUSE_LIBPNG=1 -sUSE_LIBJPEG=1 -sUSE_FREETYPE=1 -sUSE_SDL=2'
 
 jobs:
+  deps:
+    name: wasm deps (liblzma)
+    # SimGear does find_package(LibLZMA REQUIRED) with no toggle, and Emscripten
+    # has no liblzma port, so it has to be cross-compiled first.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Emscripten ${{ env.EMSDK_VERSION }}
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+
+      - name: Cache wasm deps
+        id: deps-cache
+        uses: actions/cache@v4
+        with:
+          path: deps-install
+          key: wasm-deps-lzma-${{ env.LZMA_VERSION }}-emsdk${{ env.EMSDK_VERSION }}-v1
+
+      - name: Build liblzma for wasm
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          curl -fsSL -o xz.tar.gz "https://github.com/tukaani-project/xz/releases/download/v${LZMA_VERSION}/xz-${LZMA_VERSION}.tar.gz"
+          tar xf xz.tar.gz
+          cd "xz-${LZMA_VERSION}"
+          emconfigure ./configure \
+            --prefix="$GITHUB_WORKSPACE/deps-install" \
+            --disable-shared \
+            --enable-static \
+            --disable-xz \
+            --disable-xzdec \
+            --disable-lzmadec \
+            --disable-lzmainfo \
+            --disable-scripts \
+            --disable-doc \
+            --disable-nls
+          emmake make -j"$(nproc)"
+          emmake make install
+          ls -la "$GITHUB_WORKSPACE/deps-install/lib"
+
+      - name: Upload wasm deps
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-deps
+          path: deps-install
+          retention-days: 7
+
   osg:
     name: OpenSceneGraph (GLES2) -> wasm
     runs-on: ubuntu-22.04
@@ -197,6 +248,7 @@ jobs:
     # No OSG, no graphics: property tree, math, timing and the subsystem manager.
     # This is what M1 (headless flight core) actually needs.
     runs-on: ubuntu-22.04
+    needs: deps
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -205,6 +257,12 @@ jobs:
         uses: mymindstorm/setup-emsdk@v14
         with:
           version: ${{ env.EMSDK_VERSION }}
+
+      - name: Fetch wasm deps
+        uses: actions/download-artifact@v4
+        with:
+          name: wasm-deps
+          path: deps-install
 
       - name: Configure SimGear headless
         run: |
@@ -216,6 +274,9 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$PWD/../sg-headless-install" \
             -DSIMGEAR_HEADLESS=ON \
+            -DCMAKE_PREFIX_PATH="$PWD/../deps-install" \
+            -DLIBLZMA_INCLUDE_DIR="$PWD/../deps-install/include" \
+            -DLIBLZMA_LIBRARY="$PWD/../deps-install/lib/liblzma.a" \
             -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
             -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
             -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
@@ -251,7 +312,7 @@ jobs:
   simgear:
     name: SimGear -> wasm (exploratory)
     runs-on: ubuntu-22.04
-    needs: osg
+    needs: [osg, deps]
     # Expected to need real porting work; keep it from blocking the M0 signal.
     continue-on-error: true
     timeout-minutes: 120
@@ -269,6 +330,12 @@ jobs:
           name: osg-install
           path: osg-install
 
+      - name: Fetch wasm deps
+        uses: actions/download-artifact@v4
+        with:
+          name: wasm-deps
+          path: deps-install
+
       - name: Attempt SimGear cross-build
         run: |
           set -uo pipefail
@@ -283,7 +350,9 @@ jobs:
             -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
             -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
             -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
-            -DCMAKE_PREFIX_PATH="$PWD/../osg-install" \
+            -DCMAKE_PREFIX_PATH="$PWD/../osg-install;$PWD/../deps-install" \
+            -DLIBLZMA_INCLUDE_DIR="$PWD/../deps-install/include" \
+            -DLIBLZMA_LIBRARY="$PWD/../deps-install/lib/liblzma.a" \
             -DCMAKE_LIBRARY_PATH="$PWD/../osg-install/lib" \
             -DCMAKE_INCLUDE_PATH="$PWD/../osg-install/include" \
             -DOPENSCENEGRAPH_DIR="$PWD/../osg-install" \
