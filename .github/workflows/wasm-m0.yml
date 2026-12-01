@@ -347,8 +347,10 @@ jobs:
           # SimGear references a few libc/POSIX entry points the browser lacks.
           # Compile the shims to objects and add them to every link so SimGear's
           # own test binaries link too (ninja install builds them).
-          emcc -c "$GITHUB_WORKSPACE/wasm/shim/pthread_setname_np.c" -o "$GITHUB_WORKSPACE/shim-pthread.o"
-          emcc -c "$GITHUB_WORKSPACE/wasm/shim/getrandom.c" -o "$GITHUB_WORKSPACE/shim-getrandom.o"
+          # -pthread: SimGear's logging starts a background thread, so the whole
+          # library must be built with atomics/shared memory enabled.
+          emcc -c -pthread "$GITHUB_WORKSPACE/wasm/shim/pthread_setname_np.c" -o "$GITHUB_WORKSPACE/shim-pthread.o"
+          emcc -c -pthread "$GITHUB_WORKSPACE/wasm/shim/getrandom.c" -o "$GITHUB_WORKSPACE/shim-getrandom.o"
 
           mkdir -p sg-headless && cd sg-headless
           emcmake cmake ../simgear-src \
@@ -370,9 +372,9 @@ jobs:
             -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
             -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
             -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
-            -DCMAKE_C_FLAGS="-O2 ${PORT_FLAGS} -DHAVE_GETENTROPY=1" \
-            -DCMAKE_CXX_FLAGS="-O2 ${PORT_FLAGS} -DHAVE_GETENTROPY=1 -Wno-register -Wno-deprecated-declarations" \
-            -DCMAKE_EXE_LINKER_FLAGS="$GITHUB_WORKSPACE/shim-pthread.o $GITHUB_WORKSPACE/shim-getrandom.o" \
+            -DCMAKE_C_FLAGS="-O2 ${PORT_FLAGS} -pthread -DHAVE_GETENTROPY=1" \
+            -DCMAKE_CXX_FLAGS="-O2 ${PORT_FLAGS} -pthread -DHAVE_GETENTROPY=1 -Wno-register -Wno-deprecated-declarations" \
+            -DCMAKE_EXE_LINKER_FLAGS="-pthread $GITHUB_WORKSPACE/shim-pthread.o $GITHUB_WORKSPACE/shim-getrandom.o" \
             2>&1 | tee ../sg-headless-configure.log
           echo "CONFIGURE_EXIT=${PIPESTATUS[0]}" | tee -a ../sg-headless-configure.log
 
@@ -520,10 +522,11 @@ jobs:
           mkdir -p m1
           # Compile the shims to objects first: passing bare .c sources in the
           # em++ link line does not get their definitions into the link.
-          emcc -c wasm/shim/getrandom.c -o shim-getrandom.o
-          emcc -c wasm/shim/pthread_setname_np.c -o shim-pthread.o
+          emcc -c -pthread wasm/shim/getrandom.c -o shim-getrandom.o
+          emcc -c -pthread wasm/shim/pthread_setname_np.c -o shim-pthread.o
           em++ wasm/m1/core.cxx \
                ${PORT_FLAGS} \
+               -pthread \
                -sALLOW_MEMORY_GROWTH=1 \
                -sINITIAL_MEMORY=268435456 \
                -sSTACK_SIZE=5242880 \
@@ -555,7 +558,8 @@ jobs:
           SMOKE_WAIT_MS: '30000'
         run: |
           set -euo pipefail
-          (cd m1 && python3 -m http.server 8101 --bind 127.0.0.1 >../m1-http.log 2>&1 &)
+          # Cross-origin isolation is required for SharedArrayBuffer/pthreads.
+          python3 wasm/serve.py 8101 m1 > ../m1-http.log 2>&1 &
           for i in $(seq 1 30); do
             curl -sf http://127.0.0.1:8101/core.html >/dev/null && break
             sleep 1

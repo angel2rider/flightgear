@@ -120,6 +120,9 @@ void tick()
 
 int main()
 {
+    // stdout is buffered when it is not a terminal, and this process never
+    // exits, so unbuffer it or nothing reaches the page log.
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     // The property tree is the heart of the simulator; everything reads and
     // writes it by path.
     g_root = std::make_unique<SGPropertyNode>();
