@@ -80,6 +80,12 @@ while (Date.now() < deadline && !sawRenderLoop) {
     await page.waitForTimeout(500);
 }
 
+// Let the module run on past the start marker so periodic heartbeat lines are
+// included: M1 reports its integrated state once a second of wall time.
+if (sawRenderLoop) {
+    await page.waitForTimeout(Number(process.env.SMOKE_SETTLE_MS || 1800));
+}
+
 // Capture the page's own log panel verbatim: Module.print goes there rather
 // than to console, so this is the real evidence of what the wasm module did.
 try {
