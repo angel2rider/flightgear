@@ -519,8 +519,6 @@ jobs:
           set -euo pipefail
           mkdir -p m1
           em++ wasm/m1/core.cxx \
-               wasm/shim/getrandom.c \
-               wasm/shim/pthread_setname_np.c \
                ${PORT_FLAGS} \
                -sALLOW_MEMORY_GROWTH=1 \
                -sINITIAL_MEMORY=268435456 \
@@ -533,7 +531,9 @@ jobs:
                -Lsg-install/lib -lSimGearCore \
                deps-install/lib/liblzma.a \
                deps-install/lib/libcares.a \
-               deps-install/lib/libcurl.a
+               deps-install/lib/libcurl.a \
+               wasm/shim/getrandom.c \
+               wasm/shim/pthread_setname_np.c
           ls -la m1
 
       - name: Install headless browser
