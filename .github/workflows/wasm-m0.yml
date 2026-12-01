@@ -518,6 +518,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p m1
+          # Compile the shims to objects first: passing bare .c sources in the
+          # em++ link line does not get their definitions into the link.
+          emcc -c wasm/shim/getrandom.c -o shim-getrandom.o
+          emcc -c wasm/shim/pthread_setname_np.c -o shim-pthread.o
           em++ wasm/m1/core.cxx \
                ${PORT_FLAGS} \
                -sALLOW_MEMORY_GROWTH=1 \
@@ -532,8 +536,8 @@ jobs:
                deps-install/lib/liblzma.a \
                deps-install/lib/libcares.a \
                deps-install/lib/libcurl.a \
-               wasm/shim/getrandom.c \
-               wasm/shim/pthread_setname_np.c
+               shim-getrandom.o \
+               shim-pthread.o
           ls -la m1
 
       - name: Install headless browser
