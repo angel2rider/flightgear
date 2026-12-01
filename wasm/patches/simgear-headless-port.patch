@@ -1,0 +1,41 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index af4ae11..7bd56ac 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -454,7 +454,11 @@ include(CheckCXXFeatures)
+ 
+ add_definitions(-DHAVE_CONFIG_H)
+ 
+-find_package(Pango REQUIRED)
++if (NOT SIMGEAR_HEADLESS)
++  # Only the canvas (SimGearScene) uses Pango, and canvas is not built in
++  # headless configurations, so do not require it there.
++  find_package(Pango REQUIRED)
++endif()
+ 
+ # configure a header file to pass some of the CMake settings
+ # to the source code
+diff --git a/simgear/canvas/events/CMakeLists.txt b/simgear/canvas/events/CMakeLists.txt
+index 87e8716..bba2551 100644
+--- a/simgear/canvas/events/CMakeLists.txt
++++ b/simgear/canvas/events/CMakeLists.txt
+@@ -18,11 +18,13 @@ if (TARGET SimGearScene)
+         CanvasKeyBinding.cxx
+         ${HEADERS})
+     install(FILES ${HEADERS} DESTINATION include/simgear/canvas/events)
+-endif()
+ 
+-add_simgear_scene_autotest(canvas_event event_test.cpp)
++    # These tests build against SimGearScene, which does not exist in headless
++    # (no GUI/graphics) configurations.
++    add_simgear_scene_autotest(canvas_event event_test.cpp)
+ 
+-add_simgear_test(input_event_demo input_event_demo.cxx)
+-target_link_libraries(input_event_demo
+-  SimGearScene
+-)
++    add_simgear_test(input_event_demo input_event_demo.cxx)
++    target_link_libraries(input_event_demo
++      SimGearScene
++    )
++endif()

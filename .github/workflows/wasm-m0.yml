@@ -341,8 +341,8 @@ jobs:
           set -uo pipefail
           git clone --depth 1 --branch next https://gitlab.com/flightgear/simgear.git simgear-src
           # Pango is only needed by canvas (SimGearScene), which headless builds
-          # do not compile. Patch the unconditional requirement away.
-          git -C simgear-src apply "$GITHUB_WORKSPACE/wasm/patches/simgear-headless-deps.patch"
+          # do not compile; the canvas event tests also link SimGearScene.
+          git -C simgear-src apply "$GITHUB_WORKSPACE/wasm/patches/simgear-headless-port.patch"
           mkdir -p sg-headless && cd sg-headless
           emcmake cmake ../simgear-src \
             -G Ninja \
@@ -363,8 +363,8 @@ jobs:
             -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
             -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
             -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
-            -DCMAKE_C_FLAGS="-O2 ${PORT_FLAGS}" \
-            -DCMAKE_CXX_FLAGS="-O2 ${PORT_FLAGS} -Wno-register -Wno-deprecated-declarations" \
+            -DCMAKE_C_FLAGS="-O2 ${PORT_FLAGS} -DHAVE_GETENTROPY=1" \
+            -DCMAKE_CXX_FLAGS="-O2 ${PORT_FLAGS} -DHAVE_GETENTROPY=1 -Wno-register -Wno-deprecated-declarations" \
             2>&1 | tee ../sg-headless-configure.log
           echo "CONFIGURE_EXIT=${PIPESTATUS[0]}" | tee -a ../sg-headless-configure.log
 
