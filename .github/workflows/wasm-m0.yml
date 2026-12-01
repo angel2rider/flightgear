@@ -124,15 +124,20 @@ jobs:
           curl -fsSL -o cares.tar.gz "https://github.com/c-ares/c-ares/releases/download/v${CARES_VERSION}/c-ares-${CARES_VERSION}.tar.gz"
           tar xf cares.tar.gz
           cd "c-ares-${CARES_VERSION}"
-          emconfigure ./configure \
-            --prefix="$GITHUB_WORKSPACE/deps-install" \
-            --disable-shared \
-            --enable-static \
-            --disable-tests \
-            --disable-debug \
-            --disable-warnings
-          emmake make -j"$(nproc)"
-          emmake make install
+          # Build only the library. The adig/ahost tools link an executable and
+          # fail on getrandom, which Emscripten does not implement; the port
+          # supplies wasm/shim/getrandom.c at final link instead.
+          emcmake cmake -S . -B wasm-build \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/deps-install" \
+            -DCARES_STATIC=ON \
+            -DCARES_SHARED=OFF \
+            -DCARES_BUILD_TOOLS=OFF \
+            -DCARES_BUILD_TESTS=OFF \
+            -DCARES_INSTALL=ON
+          emmake cmake --build wasm-build -j"$(nproc)"
+          emmake cmake --install wasm-build
           ls -la "$GITHUB_WORKSPACE/deps-install/lib"
 
       - name: Upload wasm deps
