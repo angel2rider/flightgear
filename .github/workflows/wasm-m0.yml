@@ -211,11 +211,16 @@ jobs:
           set -uo pipefail
           git clone --depth 1 --branch next https://gitlab.com/flightgear/simgear.git simgear-src
           mkdir -p simgear-build && cd simgear-build
+          # OSG ships no CMake package config, so drive the module-mode finders
+          # through the search paths instead of a config directory.
           emcmake cmake ../simgear-src \
             -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$PWD/../osg-install" \
-            -DOpenSceneGraph_DIR="$PWD/../osg-install/lib/cmake/OpenSceneGraph" \
+            -DCMAKE_LIBRARY_PATH="$PWD/../osg-install/lib" \
+            -DCMAKE_INCLUDE_PATH="$PWD/../osg-install/include" \
+            -DOPENSCENEGRAPH_DIR="$PWD/../osg-install" \
+            -DOSG_DIR="$PWD/../osg-install" \
             -DENABLE_SIMGEAR_EXPERIMENTAL=OFF \
             -DCMAKE_C_FLAGS="-O2 ${PORT_FLAGS}" \
             -DCMAKE_CXX_FLAGS="-O2 ${PORT_FLAGS}" \

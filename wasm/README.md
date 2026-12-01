@@ -44,6 +44,46 @@ The upstream reference is `osg/examples/osgemscripten/`. The non-obvious flags a
 | `DYNAMIC_OPENTHREADS` / `DYNAMIC_OPENSCENEGRAPH` | `OFF` | Emscripten static linking only |
 | `_OPENTHREADS_ATOMIC_USE_GCC_BUILTINS_EXITCODE` | `0` | Stops OpenThreads' configure-time probe failing |
 
+## M0 result (measured)
+
+Verified locally with Emscripten 7.0.1 and on CI with 3.1.74, rendering in
+headless Chrome via SwiftShader:
+
+    M0 GL_VERSION: OpenGL ES 3.0 (WebGL 2.0 (OpenGL ES 3.0 Chromium))
+    M0 GL_VENDOR:  WebKit
+    M0 OK: scene graph built, entering render loop
+    M0 GL_VIEWPORT after frame: 0 0 800 600
+    M0 GL error: 0x0000
+
+Evidence: `artifacts/reports/m0/m0-render.png` in the parent repo.
+
+The wasm module is ~2.1 MB and builds with a single `em++` link.
+
+## Porting findings (these will bite again in M1/M2)
+
+1. **`std::mem_fun_ref` / `std::ptr_fun` / `std::not1` are gone in C++17.**
+   OSG 3.6.5 still uses all three. See `wasm/patches/osg-cxx17-compat.patch`.
+2. **flex-generated sources use the `register` storage class**, rejected by
+   modern clang. Build with `-Wno-register`.
+3. **Embedded windows start at 0x0.** `osgViewer::Viewer::setUpViewerAsEmbeddedInWindow`
+   leaves the camera aspect ratio as 0/0, which yields a NaN projection matrix:
+   geometry is submitted but never lands on screen. Either set
+   `camera->setViewport()` / `setProjectionMatrixAsPerspective()` explicitly, or
+   resize the embedded window. Confirmed: a magenta clear colour filled the
+   canvas while nothing was drawn, proving the failure was the draw path, not
+   the context.
+4. **`osg::DrawElementsUShort` (indexed/element-buffer draws) fails with
+   `GL_INVALID_VALUE` on this OSG + Emscripten + WebGL2 combination.** Switching
+   the same geometry to `osg::DrawArrays` renders correctly. This matters a lot:
+   terrain and aircraft are indexed meshes, so M2 must resolve the element-buffer
+   path before scenery will draw.
+5. **`osg_Normal` does not arrive in the vertex shader** on this path; shading
+   had to be derived from object-space position. FlightGear's shaders depend on
+   normals, so this needs a real fix before materials/lighting can be ported.
+6. OSG's install tree ships **no CMake package config files**, so SimGear's
+   `find_package(OpenSceneGraph)` must be driven with `CMAKE_PREFIX_PATH`,
+   `CMAKE_LIBRARY_PATH` and `CMAKE_INCLUDE_PATH` rather than a config directory.
+
 ## Reproduce
 
 ```sh

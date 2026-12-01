@@ -45,8 +45,14 @@ static const char* kVertexShader =
     "varying float vShade;\n"
     "void main() {\n"
     "  vNormal = osg_Normal;\n"
-    "  vec3 n = normalize(osg_Normal);\n"
-    "  vShade = 0.45 + 0.55 * max(dot(n, normalize(vec3(0.4, 0.8, 0.6))), 0.0);\n"
+    // Shade from the object-space position: the cube is centred at the origin,
+
+    // so each face gets a distinct lighting value. osg_Normal is not reliably
+
+    // bound on this OSG/GLES2 path, so it is not used for shading here.
+
+    "  vec3 n = normalize(osg_Vertex.xyz);\n"
+    "  vShade = 0.40 + 0.60 * max(dot(n, normalize(vec3(0.45, 0.75, 0.50))), 0.0);\n"
     "  gl_Position = osg_ModelViewProjectionMatrix * osg_Vertex;\n"
     "}\n";
 
@@ -101,24 +107,29 @@ static osg::Geometry* makeCube(float s)
         b.normalize();
 
         osg::Vec3 c = nrm * s;
-        v->push_back(c - a * s - b * s);
-        v->push_back(c - a * s + b * s);
-        v->push_back(c + a * s + b * s);
-        v->push_back(c + a * s - b * s);
-        for (int i = 0; i < 4; ++i) n->push_back(nrm);
+        // Two triangles per face, six vertices, in winding order. DrawArrays
+        // consumes vertices sequentially, so each face must stand alone.
+        const osg::Vec3 corners[6] = {
+            c - a * s - b * s,
+            c + a * s - b * s,
+            c + a * s + b * s,
+            c - a * s - b * s,
+            c + a * s + b * s,
+            c - a * s + b * s,
+        };
+        for (int i = 0; i < 6; ++i) {
+            v->push_back(corners[i]);
+            n->push_back(nrm);
+        }
     }
 
     osg::Geometry* g = new osg::Geometry;
     g->setVertexArray(v);
     g->setNormalArray(n, osg::Array::BIND_PER_VERTEX);
 
-    for (int f = 0; f < 6; ++f) {
-        osg::DrawElementsUShort* de = new osg::DrawElementsUShort(GL_TRIANGLES);
-        unsigned short base = f * 4;
-        de->push_back(base + 0); de->push_back(base + 1); de->push_back(base + 2);
-        de->push_back(base + 0); de->push_back(base + 2); de->push_back(base + 3);
-        g->addPrimitiveSet(de);
-    }
+    // DrawArrays rather than DrawElements: no element buffer is involved, so
+    // this isolates the vertex-shader/attribute path from the index path.
+    g->addPrimitiveSet(new osg::DrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(v->size())));
 
     g->setUseVertexBufferObjects(true);
     g->setUseDisplayList(false);
@@ -129,6 +140,8 @@ static osgViewer::Viewer* g_viewer = nullptr;
 
 static void frame()
 {
+    static bool reported = false;
+
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN ||
@@ -148,6 +161,16 @@ static void frame()
         }
     }
     g_viewer->frame();
+
+    if (!reported) {
+        // One-shot evidence from inside the wasm module: what the GL state and
+        // camera actually ended up as after the first frame.
+        GLint vp[4] = {0, 0, 0, 0};
+        glGetIntegerv(GL_VIEWPORT, vp);
+        std::printf("M0 GL_VIEWPORT after frame: %d %d %d %d\n", vp[0], vp[1], vp[2], vp[3]);
+        std::printf("M0 GL error: 0x%04x\n", glGetError());
+        reported = true;
+    }
 }
 
 int main()
@@ -195,9 +218,29 @@ int main()
     g_viewer = new osgViewer::Viewer;
     // SingleThreaded is required: OSG's threaded viewers assume real threads.
     g_viewer->setThreadingModel(osgViewer::ViewerBase::SingleThreaded);
-    g_viewer->setCameraManipulator(new osgGA::TrackballManipulator);
+    // Home view from an angle: a cube viewed face-on is indistinguishable from
+    // a flat square, so prove three faces with distinct shading instead.
+    osg::ref_ptr<osgGA::TrackballManipulator> manip = new osgGA::TrackballManipulator;
+    manip->setHomePosition(osg::Vec3(2.6f, -2.6f, 2.0f),   // eye
+                           osg::Vec3(0.0f, 0.0f, 0.0f),   // centre
+                           osg::Vec3(0.0f, 0.0f, 1.0f));  // up
+    g_viewer->setCameraManipulator(manip);
     g_viewer->setSceneData(root);
     g_viewer->setUpViewerAsEmbeddedInWindow(0, 0, width, height);
+
+    // An embedded window starts with a 0x0 size, which leaves the camera's
+    // aspect ratio as 0/0 and collapses the projection matrix to NaN, so the
+    // geometry is submitted but never lands on screen. Set both explicitly.
+    osg::Camera* camera = g_viewer->getCamera();
+    camera->setViewport(new osg::Viewport(0, 0, width, height));
+    camera->setProjectionMatrixAsPerspective(45.0, double(width) / double(height),
+                                             0.5, 100.0);
+    camera->setClearColor(osg::Vec4(0.06f, 0.09f, 0.13f, 1.0f));
+
+    g_viewer->home();
+
+    std::printf("M0 canvas %dx%d, aspect %.3f\n", width, height,
+                double(width) / double(height));
 
     std::printf("M0 OK: scene graph built, entering render loop\n");
     emscripten_set_main_loop(frame, -1, 0);
