@@ -75,6 +75,10 @@ public:
         ++_changes;
         _last = node->getDoubleValue();
     }
+    unsigned changes() const { return _changes; }
+    double lastValue() const { return _last; }
+
+private:
     unsigned _changes = 0;
     double _last = 0.0;
 };
@@ -107,7 +111,7 @@ void tick()
         std::printf("M1 subsystem mgr: %lu updates, sim time %.3f s\n",
                     g_integrator->updates(), g_integrator->simTime());
         std::printf("M1 listener fired %u times, last %.3f\n",
-                    g_listener->changes, g_listener->last);
+                    g_listener->changes(), g_listener->lastValue());
         std::printf("M1 frames: %u over %.2f s wall\n", g_ticks, elapsed);
     }
 }
@@ -126,7 +130,8 @@ int main()
 
     SGPropertyNode* aircraft = g_root->getNode("sim/aircraft");
     std::printf("M1 property tree: root child count = %d\n", g_root->nChildren());
-    std::printf("M1 property tree: /sim/aircraft = %s\n", aircraft->getStringValue());
+    std::printf("M1 property tree: /sim/aircraft = %s\n",
+                aircraft->getStringValue().c_str());
     std::printf("M1 property tree: /sim/aircraft-database/version = %d\n",
                 g_root->getIntValue("sim/aircraft-database/version"));
 
@@ -142,8 +147,11 @@ int main()
     g_root->getNode("sim/position/altitude-ft", true)
         ->addChangeListener(g_listener.get());
 
-    std::printf("M1 subsystem mgr: %d subsystem(s) initialized\n",
-                g_subsystems->get_subsystem_count());
+    // SGSubsystemMgr exposes lookups, not a count; proving the lookup works is
+    // the useful assertion here.
+    SGSubsystem* found = g_subsystems->get_subsystem("integrator");
+    std::printf("M1 subsystem mgr: lookup of 'integrator' %s\n",
+                found ? "succeeded" : "FAILED");
 
     g_wallStart = emscripten_get_now();
     g_lastFrameMs = 0.0;
