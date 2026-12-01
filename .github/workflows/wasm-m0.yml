@@ -343,6 +343,13 @@ jobs:
           # Pango is only needed by canvas (SimGearScene), which headless builds
           # do not compile; the canvas event tests also link SimGearScene.
           git -C simgear-src apply "$GITHUB_WORKSPACE/wasm/patches/simgear-headless-port.patch"
+
+          # SimGear references a few libc/POSIX entry points the browser lacks.
+          # Compile the shims to objects and add them to every link so SimGear's
+          # own test binaries link too (ninja install builds them).
+          emcc -c "$GITHUB_WORKSPACE/wasm/shim/pthread_setname_np.c" -o "$GITHUB_WORKSPACE/shim-pthread.o"
+          emcc -c "$GITHUB_WORKSPACE/wasm/shim/getrandom.c" -o "$GITHUB_WORKSPACE/shim-getrandom.o"
+
           mkdir -p sg-headless && cd sg-headless
           emcmake cmake ../simgear-src \
             -G Ninja \
@@ -365,6 +372,7 @@ jobs:
             -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
             -DCMAKE_C_FLAGS="-O2 ${PORT_FLAGS} -DHAVE_GETENTROPY=1" \
             -DCMAKE_CXX_FLAGS="-O2 ${PORT_FLAGS} -DHAVE_GETENTROPY=1 -Wno-register -Wno-deprecated-declarations" \
+            -DCMAKE_EXE_LINKER_FLAGS="$GITHUB_WORKSPACE/shim-pthread.o $GITHUB_WORKSPACE/shim-getrandom.o" \
             2>&1 | tee ../sg-headless-configure.log
           echo "CONFIGURE_EXIT=${PIPESTATUS[0]}" | tee -a ../sg-headless-configure.log
 
