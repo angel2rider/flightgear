@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: osg-install
-          key: osg-wasm-${{ env.OSG_TAG }}-emsdk${{ env.EMSDK_VERSION }}-v2
+          key: osg-wasm-${{ env.OSG_TAG }}-emsdk${{ env.EMSDK_VERSION }}-v3
 
       - name: Build OpenSceneGraph
         if: steps.osg-cache.outputs.cache-hit != 'true'
@@ -52,10 +52,9 @@ jobs:
           set -euo pipefail
           git clone --depth 1 --branch "${OSG_TAG}" https://github.com/openscenegraph/OpenSceneGraph.git osg-src
 
-          # OSG 3.6.5 uses std::mem_fun_ref, removed in C++17. Modern libc++
-          # (Emscripten) rejects it, so the build cannot succeed unpatched.
-          sed -i 's|std::for_each(G.begin(), G.end(), std::mem_fun_ref(&graph_array<N>::node::unmark));|std::for_each(G.begin(), G.end(), [](typename graph_array<N>::node \&n) { n.unmark(); });|' \
-            osg-src/src/osgUtil/tristripper/include/detail/graph_array.h
+          # OSG 3.6.5 still uses std::mem_fun_ref / std::ptr_fun / std::not1,
+          # all removed in C++17, so modern libc++ rejects it unpatched.
+          git -C osg-src apply "$GITHUB_WORKSPACE/wasm/patches/osg-cxx17-compat.patch"
           grep -n 'n.unmark' osg-src/src/osgUtil/tristripper/include/detail/graph_array.h
 
           mkdir -p osg-build

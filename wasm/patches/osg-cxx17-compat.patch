@@ -1,0 +1,32 @@
+diff --git a/src/osgPlugins/obj/obj.cpp b/src/osgPlugins/obj/obj.cpp
+index 859add6..e3b471c 100644
+--- a/src/osgPlugins/obj/obj.cpp
++++ b/src/osgPlugins/obj/obj.cpp
+@@ -37,9 +37,11 @@ using namespace obj;
+ 
+ static std::string strip( const std::string& ss )
+ {
++    // std::ptr_fun / std::not1 were removed in C++17; use a predicate instead.
++    auto notSpace = []( unsigned char c ) { return !std::isspace( c ); };
+     std::string result;
+-    result.assign( std::find_if( ss.begin(), ss.end(), std::not1( std::ptr_fun< int, int >( isspace ) ) ),
+-                   std::find_if( ss.rbegin(), ss.rend(), std::not1( std::ptr_fun< int, int >( isspace ) ) ).base() );
++    result.assign( std::find_if( ss.begin(), ss.end(), notSpace ),
++                   std::find_if( ss.rbegin(), ss.rend(), notSpace ).base() );
+     return( result );
+ }
+ 
+diff --git a/src/osgUtil/tristripper/include/detail/graph_array.h b/src/osgUtil/tristripper/include/detail/graph_array.h
+index dc1f380..3b28ea5 100644
+--- a/src/osgUtil/tristripper/include/detail/graph_array.h
++++ b/src/osgUtil/tristripper/include/detail/graph_array.h
+@@ -446,7 +446,8 @@ inline void graph_array<N>::swap(graph_type & Right)
+ template <class N>
+ inline void unmark_nodes(graph_array<N> & G)
+ {
+-    std::for_each(G.begin(), G.end(), std::mem_fun_ref(&graph_array<N>::node::unmark));
++    // std::mem_fun_ref was removed in C++17; Emscripten's libc++ is C++20.
++    std::for_each(G.begin(), G.end(), [](typename graph_array<N>::node &n) { n.unmark(); });
+ }
+ 
+ 
