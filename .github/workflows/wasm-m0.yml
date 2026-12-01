@@ -16,6 +16,7 @@ on:
 env:
   EMSDK_VERSION: '3.1.74'
   LZMA_VERSION: '5.4.6'
+  CURL_VERSION: '8.11.1'
   # SimGear refuses upstream OpenSceneGraph outright: it checks for
   # OPENSCENEGRAPH_FG_MAJOR_VERSION and an exact version match against its own,
   # so the port must build FlightGear's OSG fork, not the release tarball.
@@ -26,7 +27,7 @@ env:
 
 jobs:
   deps:
-    name: wasm deps (liblzma)
+    name: wasm deps (liblzma, libcurl)
     # SimGear does find_package(LibLZMA REQUIRED) with no toggle, and Emscripten
     # has no liblzma port, so it has to be cross-compiled first.
     runs-on: ubuntu-22.04
@@ -44,7 +45,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: deps-install
-          key: wasm-deps-lzma-${{ env.LZMA_VERSION }}-emsdk${{ env.EMSDK_VERSION }}-v1
+          key: wasm-deps-lzma${{ env.LZMA_VERSION }}-curl${{ env.CURL_VERSION }}-emsdk${{ env.EMSDK_VERSION }}-v2
 
       - name: Build liblzma for wasm
         if: steps.deps-cache.outputs.cache-hit != 'true'
@@ -67,6 +68,52 @@ jobs:
           emmake make -j"$(nproc)"
           emmake make install
           ls -la "$GITHUB_WORKSPACE/deps-install/lib"
+
+      - name: Build libcurl for wasm
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          # SimGear also does find_package(CURL REQUIRED). In the browser curl is
+          # the wrong library (fetch is the transport), but it must link for the
+          # core to build. HTTP-only, no TLS, no zlib: the smallest working lib.
+          curl_ver="${CURL_VERSION}"
+          curl -fsSL -o curl.tar.gz "https://github.com/curl/curl/releases/download/curl-${curl_ver//./_}/curl-${curl_ver}.tar.gz"
+          tar xf curl.tar.gz
+          cd "curl-${curl_ver}"
+          emconfigure ./configure \
+            --prefix="$GITHUB_WORKSPACE/deps-install" \
+            --disable-shared \
+            --enable-static \
+            --disable-debug \
+            --disable-manual \
+            --disable-docs \
+            --without-ssl \
+            --without-zlib \
+            --without-libpsl \
+            --without-libidn2 \
+            --without-brotli \
+            --without-zstd \
+            --disable-ares \
+            --disable-threaded-resolver \
+            --disable-ipv6 \
+            --disable-ldap \
+            --disable-ldaps \
+            --disable-rtsp \
+            --disable-proxy \
+            --disable-dict \
+            --disable-file \
+            --disable-ftp \
+            --disable-tftp \
+            --disable-telnet \
+            --disable-pop3 \
+            --disable-imap \
+            --disable-smtp \
+            --disable-gopher \
+            --disable-mqtt \
+            --disable-smb
+          emmake make -j"$(nproc)"
+          emmake make install
+          ls -la "$GITHUB_WORKSPACE/deps-install/lib" "$GITHUB_WORKSPACE/deps-install/include"
 
       - name: Upload wasm deps
         uses: actions/upload-artifact@v4
