@@ -17,8 +17,12 @@ Until that is green, no amount of FlightGear source editing is testable.
 `src/` cannot link on its own:
 
 - **670 of 900** C++ files include `simgear/` headers, so SimGear must build first.
-- SimGear depends on OpenSceneGraph.
-- Therefore the chain is **Emscripten → OSG → SimGear → flightgear**.
+- SimGear depends on OpenSceneGraph — but **not upstream OSG**. `simgear/CMakeLists.txt`
+  hard-fails with "Upstream version of OpenSceneGraph found, but a forked version for
+  FlightGear is required" unless `OPENSCENEGRAPH_FG_MAJOR_VERSION` exists and matches
+  SimGear's version exactly.
+- Therefore the chain is
+  **Emscripten → flightgear/openscenegraph (fork) → SimGear → flightgear**.
 
 ## Known constraint: WebGPU
 
@@ -44,10 +48,18 @@ The upstream reference is `osg/examples/osgemscripten/`. The non-obvious flags a
 | `DYNAMIC_OPENTHREADS` / `DYNAMIC_OPENSCENEGRAPH` | `OFF` | Emscripten static linking only |
 | `_OPENTHREADS_ATOMIC_USE_GCC_BUILTINS_EXITCODE` | `0` | Stops OpenThreads' configure-time probe failing |
 
-## M0 result (measured)
+## M0 result (measured) — PASSED
 
-Verified locally with Emscripten 7.0.1 and on CI with 3.1.74, rendering in
-headless Chrome via SwiftShader:
+Verified twice, in independent environments:
+
+| | Local | CI |
+|---|---|---|
+| Emscripten | 7.0.1 | 3.1.74 |
+| Browser | Chrome headless (SwiftShader) | Playwright Chromium (ANGLE/Vulkan/SwiftShader) |
+| OSG source | upstream 3.6.5 | **flightgear/openscenegraph fork (`next`)** |
+| Result | 18.66% of canvas is geometry, 1260 colours | 18.63%, 1277 colours |
+
+Reports from the module:
 
     M0 GL_VERSION: OpenGL ES 3.0 (WebGL 2.0 (OpenGL ES 3.0 Chromium))
     M0 GL_VENDOR:  WebKit
@@ -55,9 +67,13 @@ headless Chrome via SwiftShader:
     M0 GL_VIEWPORT after frame: 0 0 800 600
     M0 GL error: 0x0000
 
-Evidence: `artifacts/reports/m0/m0-render.png` in the parent repo.
+Evidence: `artifacts/reports/m0/m0-render.png` (local),
+`artifacts/reports/m0/m0-render-ci.png` (CI), and the CI screenshot +
+`result.json` captured by `wasm/smoke/capture.mjs`.
 
-The wasm module is ~2.1 MB and builds with a single `em++` link.
+The wasm module is ~2.0 MB and builds with a single `em++` link.
+
+CI workflow: https://github.com/angel2rider/flightgear/actions/workflows/wasm-m0.yml
 
 ## Porting findings (these will bite again in M1/M2)
 
