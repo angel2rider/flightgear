@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: osg-install
-          key: osg-wasm-${{ env.OSG_TAG }}-emsdk${{ env.EMSDK_VERSION }}-v1
+          key: osg-wasm-${{ env.OSG_TAG }}-emsdk${{ env.EMSDK_VERSION }}-v2
 
       - name: Build OpenSceneGraph
         if: steps.osg-cache.outputs.cache-hit != 'true'
@@ -86,7 +86,10 @@ jobs:
             -DCMAKE_DISABLE_FIND_PACKAGE_TIFF=1 \
             -DCMAKE_DISABLE_FIND_PACKAGE_GDAL=1 \
             -DCMAKE_C_FLAGS="-O2 ${PORT_FLAGS}" \
-            -DCMAKE_CXX_FLAGS="-O2 ${PORT_FLAGS}"
+            -DCMAKE_CXX_FLAGS="-O2 ${PORT_FLAGS} -Wno-register -Wno-deprecated-declarations"
+          # -k 0: keep going after a failure so one run reports every broken
+          # translation unit instead of hiding them behind the first error.
+          ninja -k 0 -j"$(nproc)" || true
           ninja -j"$(nproc)"
           ninja install
 
