@@ -370,12 +370,15 @@ jobs:
 
       - name: Build SimGear headless
         run: |
-          set -uo pipefail
+          set -o pipefail
           cd sg-headless
+          # First pass keeps going so a single run lists every broken file.
           ninja -k 0 -j"$(nproc)" 2>&1 | tee ../sg-headless-build.log || true
-          ninja -j"$(nproc)" 2>&1 | tail -5 | tee -a ../sg-headless-build.log || true
           echo "---- error summary ----"
           grep -m60 -oE '(FAILED: [^ ]+|error: [^\n]{0,140})' ../sg-headless-build.log | sort -u | head -60 || echo "(none)"
+          echo "---- gating build ----"
+          # Real gate: this must succeed for the job to pass.
+          ninja -j"$(nproc)" 2>&1 | tee -a ../sg-headless-build.log
 
       - name: Collect built libraries
         if: always()

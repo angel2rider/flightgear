@@ -15,6 +15,24 @@ index af4ae11..7bd56ac 100644
  
  # configure a header file to pass some of the CMake settings
  # to the source code
+diff --git a/simgear/CMakeLists.txt b/simgear/CMakeLists.txt
+index 7a2f739..64617b1 100644
+--- a/simgear/CMakeLists.txt
++++ b/simgear/CMakeLists.txt
+@@ -54,6 +54,13 @@ foreach( mylibfolder
+ 
+     )
+ 
++    # canvas is entirely SimGearScene: its own CMakeLists unconditionally adds
++    # ShaderVG, elements, events and layout, none of which can build without the
++    # scene library (and Pango). Skip it in headless configurations.
++    if (SIMGEAR_HEADLESS AND mylibfolder STREQUAL "canvas")
++        continue()
++    endif()
++
+     add_subdirectory(${mylibfolder})
+ endforeach( mylibfolder )
+ 
 diff --git a/simgear/canvas/events/CMakeLists.txt b/simgear/canvas/events/CMakeLists.txt
 index 87e8716..bba2551 100644
 --- a/simgear/canvas/events/CMakeLists.txt
