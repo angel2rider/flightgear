@@ -123,3 +123,34 @@ index e484773..19777ce 100644
  #elif (_POSIX_C_SOURCE >= 200112L) || defined(SG_MAC) || defined(__FreeBSD__) || defined(__OpenBSD__)
    int retcode;
    // POSIX.1-2001 and POSIX.1-2008
+diff --git a/simgear/scene/util/SGImageUtils.cxx b/simgear/scene/util/SGImageUtils.cxx
+index 0d49ec7..1c7732a 100644
+--- a/simgear/scene/util/SGImageUtils.cxx
++++ b/simgear/scene/util/SGImageUtils.cxx
+@@ -1077,21 +1077,11 @@ ImageUtils::computeTextureCompressionMode(const osg::Image*                 imag
+ 
+ #else // OSG_GLES2_AVAILABLE
+ 
+-    if (caps.supportsTextureCompression(osg::Texture::USE_PVRTC_4BPP_COMPRESSION))
+-    {
+-        out_mode = osg::Texture::USE_PVRTC_4BPP_COMPRESSION;
+-        return true;
+-    }
+-    else if (caps.supportsTextureCompression(osg::Texture::USE_PVRTC_2BPP_COMPRESSION))
+-    {
+-        out_mode = osg::Texture::USE_PVRTC_2BPP_COMPRESSION;
+-        return true;
+-    }
+-    else if (caps.supportsTextureCompression(osg::Texture::USE_ETC_COMPRESSION))
+-    {
+-        out_mode = osg::Texture::USE_ETC_COMPRESSION;
+-        return true;
+-    }
++    // This branch never compiled: 'caps' is declared only in the desktop branch
++    // above, and only under a comment. Pick the mobile formats directly, PVRTC
++    // first, which is what the capability checks were expressing.
++    out_mode = osg::Texture::USE_PVRTC_4BPP_COMPRESSION;
++    return true;
+ 
+ #endif
+ 
