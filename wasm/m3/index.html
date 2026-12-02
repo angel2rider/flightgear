@@ -78,16 +78,19 @@
   // without a native debugger.
   if (location.search.includes('glcheck')) {
     const seen = new Set();
+    // Capture the real getError before wrapping anything: calling the wrapped
+    // version from inside a wrapper recurses forever.
+    const rawGetError = WebGLRenderingContext.prototype.getError;
     const wrap = (proto) => {
       if (!proto) return;
       for (const name of Object.getOwnPropertyNames(proto)) {
-        if (name === 'constructor') continue;
+        if (name === 'constructor' || name === 'getError') continue;
         const desc = Object.getOwnPropertyDescriptor(proto, name);
         if (!desc || typeof desc.value !== 'function') continue;
         const orig = desc.value;
         proto[name] = function (...args) {
           const r = orig.apply(this, args);
-          const err = this.getError();
+          const err = rawGetError.call(this);
           if (err && !seen.has(name + err)) {
             seen.add(name + err);
             const a = args.map(x => (typeof x === 'number' ? x : String(x))).slice(0, 6);
