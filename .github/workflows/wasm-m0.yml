@@ -863,7 +863,7 @@ jobs:
             -sEXPORTED_RUNTIME_METHODS=FS,callMain \
             -O1 -DGL_GLEXT_PROTOTYPES \
             -Iosg-install/include -Isg-install/include -Isimgear-src \
-            -o m3/model.html \
+            -o m3/model.js \
             -Losg-install/lib -Losg-install/lib/osgPlugins-3.6.5 -Lsg-install/lib \
             -lSimGearScene -lSimGearCore \
             -losgViewer -losgDB -losgGA -losgUtil -losgText -losg -lOpenThreads \
