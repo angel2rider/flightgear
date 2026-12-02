@@ -144,6 +144,52 @@ buffer and later primitive sets drew out of range (`GL_INVALID_VALUE`). Fixed in
 `wasm/patches/osg-ebo-bind.patch`; the M0 harness now uses six element buffers
 and reports `GL error: 0x0000`.
 
+## M3 result (measured) — PASSED
+
+A genuine FlightGear asset, `Aircraft/ufo/Models/ufo.ac` from fgdata, is fetched
+over HTTP, parsed by SimGear's `ReaderWriterAC3D`, and rendered with its textures:
+
+    asset cursor.rgb (2117 B, network)
+    asset grid.png (127 B, network)
+    asset sign.rgb (8637 B, network)
+    asset ufo.ac (861109 B, network)
+    M3 GL_VERSION: OpenGL ES 3.0 (WebGL 2.0 (OpenGL ES 3.0 Chromium))
+    M3 model loaded: 10 drawables, 25692 vertices
+    M3 bounding radius: 9.72
+    M3 MESH OK
+    M3 OK: real model in the render loop
+    M3 GL_VIEWPORT: 0 0 800 600, GL error: 0x0000
+
+Zero GL errors with the tracer active. Evidence:
+`artifacts/reports/m0/m3-aircraft.png`.
+
+### Asset delivery (this is the M4 pattern)
+
+`--preload-file` does not scale to fgdata's gigabytes, so the page:
+
+1. instantiates the module with `-sMODULARIZE -sINVOKE_RUN=0`,
+2. fetches `assets.json`, then each file over HTTP,
+3. writes them into the Emscripten filesystem,
+4. caches them in the **Cache API** so a revisit is instant,
+5. only then calls `main()`.
+
+### Two more upstream bugs found
+
+| Bug | Detail |
+|---|---|
+| **`GL_TEXTURE_LOD_BIAS`** | WebGL advertises `EXT_texture_lod_bias` in `GL_EXTENSIONS`, so OSG's capability check passes, but `glTexParameterf` then raises `GL_INVALID_ENUM`. Found with the in-page GL tracer (below). Skipped on GLES targets — see `wasm/patches/osg-webgl-lod-bias.patch` |
+| **Missing PNG plugin** | `find_package(PNG)` cannot see Emscripten's port libraries, so `osgdb_png` was silently never built and no texture could load. Point CMake at the sysroot explicitly |
+
+### The GL call tracer
+
+`wasm/m3/index.html?glcheck=1` wraps every WebGL entry point and logs the first
+call that raises an error, with its arguments:
+
+    GL ERROR 0x500 after texParameterf(3553, 34049, 0)
+
+That identified the LOD-bias call immediately. Keep it: it is the tool that turns
+"invalid enumerant" warnings into a concrete fix.
+
 ## Porting findings (these will bite again in M1/M2)
 
 1. **`std::mem_fun_ref` / `std::ptr_fun` / `std::not1` are gone in C++17.**
