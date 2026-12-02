@@ -742,7 +742,7 @@ jobs:
             -O1 -DGL_GLEXT_PROTOTYPES \
             -Iosg-install/include -Isg-install/include \
             -o m2/scene.html \
-            -Losg-install/lib -Lsg-install/lib \
+            -Losg-install/lib -Losg-install/lib/osgPlugins-3.6.5 -Lsg-install/lib \
             -lSimGearScene -lSimGearCore \
             -losgViewer -losgDB -losgGA -losgUtil -losgText -losg -lOpenThreads \
             deps-install/lib/liblzma.a deps-install/lib/libcares.a deps-install/lib/libcurl.a \
@@ -842,6 +842,8 @@ jobs:
           cp fgdata/Aircraft/ufo/Models/ufo.ac assets/
           cp fgdata/Aircraft/ufo/Models/*.rgb assets/ 2>/dev/null || true
           cp fgdata/Aircraft/ufo/Models/*.png assets/ 2>/dev/null || true
+          echo "---- available osg plugins ----"
+          ls osg-install/lib/osgPlugins-3.6.5/ | grep -E 'png|rgb|osg\b|serializers_osg' || true
           emcc -c -pthread wasm/shim/getrandom.c -o shim-getrandom.o
           emcc -c -pthread wasm/shim/pthread_setname_np.c -o shim-pthread.o
           em++ wasm/m3/model.cxx \
