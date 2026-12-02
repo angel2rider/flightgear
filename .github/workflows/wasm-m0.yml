@@ -859,7 +859,7 @@ jobs:
             -O1 -DGL_GLEXT_PROTOTYPES \
             -Iosg-install/include -Isg-install/include -Isimgear-src \
             -o m3/model.html \
-            -Losg-install/lib -Lsg-install/lib \
+            -Losg-install/lib -Losg-install/lib/osgPlugins-3.6.5 -Lsg-install/lib \
             -lSimGearScene -lSimGearCore \
             -losgViewer -losgDB -losgGA -losgUtil -losgText -losg -lOpenThreads \
             -losgdb_osg -losgdb_rgb -losgdb_png -losgdb_serializers_osg \
