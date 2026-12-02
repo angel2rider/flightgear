@@ -171,7 +171,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: osg-install
-          key: osg-wasm-fg-${{ env.OSG_BRANCH }}-emsdk${{ env.EMSDK_VERSION }}-v1
+          key: osg-wasm-fg-${{ env.OSG_BRANCH }}-emsdk${{ env.EMSDK_VERSION }}-v2
 
       - name: Build OpenSceneGraph
         if: steps.osg-cache.outputs.cache-hit != 'true'
@@ -185,7 +185,10 @@ jobs:
           # wasm/patches/osg-cxx17-compat.patch is the equivalent fix for the
           # upstream 3.6.5 tarball, kept for upstreaming.
           git -C osg-src apply "$GITHUB_WORKSPACE/wasm/patches/osg-ptr-fun.patch"
-          grep -n 'notSpace' osg-src/src/osgPlugins/obj/obj.cpp
+          # Element-buffer binding fix: required for any indexed mesh, i.e. all
+          # real models and terrain. See the patch header for the analysis.
+          git -C osg-src apply "$GITHUB_WORKSPACE/wasm/patches/osg-ebo-bind.patch"
+          grep -n 'ebo->bindBuffer();' osg-src/include/osg/VertexArrayState | head -2
 
           mkdir -p osg-build
           cd osg-build

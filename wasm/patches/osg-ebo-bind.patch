@@ -1,0 +1,18 @@
+diff --git a/include/osg/VertexArrayState b/include/osg/VertexArrayState
+index ef71771..6a38a45 100644
+--- a/include/osg/VertexArrayState
++++ b/include/osg/VertexArrayState
+@@ -91,6 +91,13 @@ class OSG_EXPORT VertexArrayState : public osg::Referenced
+         {
+             if (ebo->isDirty())
+             {
++                // compileBuffer() uploads with glBufferData/glBufferSubData and
++                // does not bind the buffer itself, so it must be bound first.
++                // Without this, a Geometry with several element buffers uploads
++                // each dirty buffer into whichever EBO happens to be bound,
++                // leaving later primitive sets with no data and drawing out of
++                // range (GL_INVALID_VALUE).
++                ebo->bindBuffer();
+                 ebo->compileBuffer();
+                 _currentEBO = ebo;
+             }

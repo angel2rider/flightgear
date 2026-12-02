@@ -127,9 +127,17 @@ static osg::Geometry* makeCube(float s)
     g->setVertexArray(v);
     g->setNormalArray(n, osg::Array::BIND_PER_VERTEX);
 
-    // DrawArrays rather than DrawElements: no element buffer is involved, so
-    // this isolates the vertex-shader/attribute path from the index path.
-    g->addPrimitiveSet(new osg::DrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(v->size())));
+    // Indexed draws, one element buffer per face. This is the shape real models
+    // and terrain tiles take, and it is what exposed the element-buffer bug in
+    // osg::VertexArrayState::bindElementBufferObject (see wasm/patches). Six
+    // separate EBOs is deliberate: a single one never failed.
+    for (int f = 0; f < 6; ++f) {
+        osg::DrawElementsUShort* de = new osg::DrawElementsUShort(GL_TRIANGLES);
+        const unsigned short base = static_cast<unsigned short>(f * 6);
+        de->push_back(base + 0); de->push_back(base + 1); de->push_back(base + 2);
+        de->push_back(base + 3); de->push_back(base + 4); de->push_back(base + 5);
+        g->addPrimitiveSet(de);
+    }
 
     g->setUseVertexBufferObjects(true);
     g->setUseDisplayList(false);
