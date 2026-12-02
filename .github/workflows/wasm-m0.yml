@@ -171,7 +171,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: osg-install
-          key: osg-wasm-fg-${{ env.OSG_BRANCH }}-emsdk${{ env.EMSDK_VERSION }}-v4
+          key: osg-wasm-fg-${{ env.OSG_BRANCH }}-emsdk${{ env.EMSDK_VERSION }}-v5
 
       - name: Build OpenSceneGraph
         if: steps.osg-cache.outputs.cache-hit != 'true'
@@ -188,6 +188,8 @@ jobs:
           # Element-buffer binding fix: required for any indexed mesh, i.e. all
           # real models and terrain. See the patch header for the analysis.
           git -C osg-src apply "$GITHUB_WORKSPACE/wasm/patches/osg-ebo-bind.patch"
+          # WebGL reports EXT_texture_lod_bias but rejects the texParameter call.
+          git -C osg-src apply "$GITHUB_WORKSPACE/wasm/patches/osg-webgl-lod-bias.patch"
           grep -n 'ebo->bindBuffer();' osg-src/include/osg/VertexArrayState | head -2
 
           mkdir -p osg-build

@@ -1,0 +1,21 @@
+diff --git a/src/osg/Texture.cpp b/src/osg/Texture.cpp
+index bab55fb..e742642 100644
+--- a/src/osg/Texture.cpp
++++ b/src/osg/Texture.cpp
+@@ -2229,8 +2229,16 @@ void Texture::applyTexParameters(GLenum target, State& state) const
+         glTexParameterf(target, GL_TEXTURE_MAX_LOD, _maxlod);
+     }
+ 
++#if defined(OSG_GLES2_AVAILABLE) || defined(OSG_GLES3_AVAILABLE)
++    // WebGL advertises EXT_texture_lod_bias in GL_EXTENSIONS but raises
++    // GL_INVALID_ENUM for glTexParameterf(GL_TEXTURE_LOD_BIAS), so the
++    // capability query cannot be trusted here. LOD bias is a quality tweak;
++    // dropping it is correct for this profile.
++    (void)_lodbias;
++#else
+     if (extensions->isTextureLODBiasSupported)
+         glTexParameterf(target, GL_TEXTURE_LOD_BIAS, _lodbias);
++#endif
+ 
+     getTextureParameterDirty(state.getContextID()) = false;
+ 
