@@ -171,7 +171,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: osg-install
-          key: osg-wasm-fg-${{ env.OSG_BRANCH }}-emsdk${{ env.EMSDK_VERSION }}-v3
+          key: osg-wasm-fg-${{ env.OSG_BRANCH }}-emsdk${{ env.EMSDK_VERSION }}-v4
 
       - name: Build OpenSceneGraph
         if: steps.osg-cache.outputs.cache-hit != 'true'
@@ -217,6 +217,10 @@ jobs:
             -DCMAKE_DISABLE_FIND_PACKAGE_GLIB=1 \
             -DCMAKE_DISABLE_FIND_PACKAGE_TIFF=1 \
             -DCMAKE_DISABLE_FIND_PACKAGE_GDAL=1 \
+            -DPNG_LIBRARY="$EMSDK/upstream/emscripten/cache/sysroot/lib/wasm32-emscripten/libpng.a" \
+            -DPNG_PNG_INCLUDE_DIR="$EMSDK/upstream/emscripten/cache/sysroot/include" \
+            -DJPEG_LIBRARY="$EMSDK/upstream/emscripten/cache/sysroot/lib/wasm32-emscripten/libjpeg.a" \
+            -DJPEG_INCLUDE_DIR="$EMSDK/upstream/emscripten/cache/sysroot/include" \
             -DCMAKE_C_FLAGS="-O2 ${PORT_FLAGS} -pthread" \
             -DCMAKE_CXX_FLAGS="-O2 ${PORT_FLAGS} -pthread -Wno-register -Wno-deprecated-declarations"
           # -k 0: keep going after a failure so one run reports every broken
