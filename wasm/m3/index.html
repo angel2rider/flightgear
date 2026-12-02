@@ -80,7 +80,14 @@
     const seen = new Set();
     // Capture the real getError before wrapping anything: calling the wrapped
     // version from inside a wrapper recurses forever.
-    const rawGetError = WebGLRenderingContext.prototype.getError;
+    const gl1GetError = WebGLRenderingContext.prototype.getError;
+    const gl2GetError = (window.WebGL2RenderingContext || {}).prototype
+      ? WebGL2RenderingContext.prototype.getError : null;
+    // A WebGL1 prototype method called on a WebGL2 context throws, so select
+    // the implementation that matches the context actually in use.
+    const getErrorFor = (ctx) =>
+      (gl2GetError && window.WebGL2RenderingContext && ctx instanceof WebGL2RenderingContext)
+        ? gl2GetError : gl1GetError;
     const wrap = (proto) => {
       if (!proto) return;
       for (const name of Object.getOwnPropertyNames(proto)) {
@@ -90,7 +97,7 @@
         const orig = desc.value;
         proto[name] = function (...args) {
           const r = orig.apply(this, args);
-          const err = rawGetError.call(this);
+          const err = getErrorFor(this).call(this);
           if (err && !seen.has(name + err)) {
             seen.add(name + err);
             const a = args.map(x => (typeof x === 'number' ? x : String(x))).slice(0, 6);
