@@ -346,7 +346,7 @@ jobs:
           git clone --depth 1 --branch next https://gitlab.com/flightgear/simgear.git simgear-src
           # Pango is only needed by canvas (SimGearScene), which headless builds
           # do not compile; the canvas event tests also link SimGearScene.
-          git -C simgear-src apply "$GITHUB_WORKSPACE/wasm/patches/simgear-headless-port.patch"
+          git -C simgear-src apply "$GITHUB_WORKSPACE/wasm/patches/simgear-browser-port.patch"
 
           # SimGear references a few libc/POSIX entry points the browser lacks.
           # Compile the shims to objects and add them to every link so SimGear's
@@ -583,4 +583,87 @@ jobs:
             m1/page-log.txt
             m1/result.json
             m1-http.log
+          retention-days: 7
+
+  simgear-scene:
+    name: SimGear scene (terrain/models) -> wasm
+    # The browser profile: full graphics stack, no Canvas 2D and therefore no
+    # Pango/glib. This is the library FlightGear's renderer needs.
+    runs-on: ubuntu-22.04
+    needs: [osg, deps]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Emscripten ${{ env.EMSDK_VERSION }}
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+
+      - name: Fetch OSG wasm install
+        uses: actions/download-artifact@v4
+        with:
+          name: osg-install
+          path: osg-install
+
+      - name: Fetch wasm deps
+        uses: actions/download-artifact@v4
+        with:
+          name: wasm-deps
+          path: deps-install
+
+      - name: Configure SimGear scene (no canvas, no pango)
+        run: |
+          set -o pipefail
+          git clone --depth 1 --branch next https://gitlab.com/flightgear/simgear.git simgear-src
+          git -C simgear-src apply "$GITHUB_WORKSPACE/wasm/patches/simgear-browser-port.patch"
+          emcc -c -pthread "$GITHUB_WORKSPACE/wasm/shim/pthread_setname_np.c" -o "$GITHUB_WORKSPACE/shim-pthread.o"
+          emcc -c -pthread "$GITHUB_WORKSPACE/wasm/shim/getrandom.c" -o "$GITHUB_WORKSPACE/shim-getrandom.o"
+          mkdir -p sg-scene && cd sg-scene
+          emcmake cmake ../simgear-src \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/../sg-scene-install" \
+            -DSIMGEAR_HEADLESS=OFF \
+            -DSIMGEAR_WITH_CANVAS=OFF \
+            -DENABLE_SOUND=OFF \
+            -DENABLE_CYCLONE=OFF \
+            -DENABLE_TESTS=OFF \
+            -DENABLE_PKGUTIL=OFF \
+            -DENABLE_VIDEO_RECORD=OFF \
+            -DENABLE_SIMD=OFF \
+            -DSIMGEAR_SHARED=OFF \
+            -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
+            -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH \
+            -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
+            -DCMAKE_PREFIX_PATH="$PWD/../osg-install;$PWD/../deps-install" \
+            -DOPENSCENEGRAPH_DIR="$PWD/../osg-install" \
+            -DLIBLZMA_INCLUDE_DIR="$PWD/../deps-install/include" \
+            -DLIBLZMA_LIBRARY="$PWD/../deps-install/lib/liblzma.a" \
+            -DCMAKE_LIBRARY_PATH="$PWD/../osg-install/lib" \
+            -DCMAKE_INCLUDE_PATH="$PWD/../osg-install/include" \
+            -DCMAKE_C_FLAGS="-O2 ${PORT_FLAGS} -pthread -DHAVE_GETENTROPY=1" \
+            -DCMAKE_CXX_FLAGS="-O2 ${PORT_FLAGS} -pthread -DHAVE_GETENTROPY=1 -Wno-register -Wno-deprecated-declarations" \
+            -DCMAKE_EXE_LINKER_FLAGS="-pthread $GITHUB_WORKSPACE/shim-pthread.o $GITHUB_WORKSPACE/shim-getrandom.o" \
+            2>&1 | tee ../sg-scene-configure.log
+
+      - name: Build SimGear scene
+        run: |
+          set -o pipefail
+          cd sg-scene
+          ninja -k 0 -j"$(nproc)" 2>&1 | tee ../sg-scene-build.log || true
+          echo "---- error summary ----"
+          grep -m60 -oE '(FAILED: [^ ]+|error: [^\n]{0,140})' ../sg-scene-build.log | sort -u | head -60 || echo "(none)"
+          echo "---- gating build ----"
+          ninja SimGearCore SimGearScene FGExpat 2>&1 | tee -a ../sg-scene-build.log
+          find . -name 'libSimGear*.a' -printf '%p %s\n'
+
+      - name: Upload scene logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simgear-scene
+          path: |
+            sg-scene-configure.log
+            sg-scene-build.log
           retention-days: 7

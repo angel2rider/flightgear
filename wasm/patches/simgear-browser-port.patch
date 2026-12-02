@@ -1,22 +1,29 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index af4ae11..7bd56ac 100644
+index af4ae11..4d5a047 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -454,7 +454,11 @@ include(CheckCXXFeatures)
+@@ -98,6 +98,7 @@ set(SYSTEM_UDNS OFF)
+ endif()
+ 
+ option(SIMGEAR_HEADLESS "Set to ON to build SimGear without GUI/graphics support" OFF)
++option(SIMGEAR_WITH_CANVAS "Set to OFF to build SimGear without the Canvas 2D library (and its Pango dependency)" ON)
+ option(ENABLE_CYCLONE   "Set to ON to build SimGear with Cyclone Data Distribution Service support" ON)
+ option(ENABLE_GDAL      "Set to ON to build SimGear with GDAL support" OFF)
+ option(ENABLE_TESTS     "Set to OFF to disable building SimGear's test applications" ON)
+@@ -454,7 +455,10 @@ include(CheckCXXFeatures)
  
  add_definitions(-DHAVE_CONFIG_H)
  
 -find_package(Pango REQUIRED)
-+if (NOT SIMGEAR_HEADLESS)
-+  # Only the canvas (SimGearScene) uses Pango, and canvas is not built in
-+  # headless configurations, so do not require it there.
++if (NOT SIMGEAR_HEADLESS AND SIMGEAR_WITH_CANVAS)
++  # Only the canvas uses Pango, so do not require it when canvas is excluded.
 +  find_package(Pango REQUIRED)
 +endif()
  
  # configure a header file to pass some of the CMake settings
  # to the source code
 diff --git a/simgear/CMakeLists.txt b/simgear/CMakeLists.txt
-index 7a2f739..64617b1 100644
+index 7a2f739..bf076e8 100644
 --- a/simgear/CMakeLists.txt
 +++ b/simgear/CMakeLists.txt
 @@ -54,6 +54,13 @@ foreach( mylibfolder
@@ -26,7 +33,7 @@ index 7a2f739..64617b1 100644
 +    # canvas is entirely SimGearScene: its own CMakeLists unconditionally adds
 +    # ShaderVG, elements, events and layout, none of which can build without the
 +    # scene library (and Pango). Skip it in headless configurations.
-+    if (SIMGEAR_HEADLESS AND mylibfolder STREQUAL "canvas")
++    if ((SIMGEAR_HEADLESS OR NOT SIMGEAR_WITH_CANVAS) AND mylibfolder STREQUAL "canvas")
 +        continue()
 +    endif()
 +
