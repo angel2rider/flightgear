@@ -661,6 +661,20 @@ jobs:
           ninja SimGearCore SimGearScene FGExpat 2>&1 | tee -a ../sg-scene-build.log
           find . -name 'libSimGear*.a' -printf '%p %s\n'
 
+      - name: Install SimGear scene
+        run: |
+          set -o pipefail
+          cd sg-scene
+          ninja install
+          test -f ../sg-scene-install/lib/libSimGearScene.a
+
+      - name: Upload SimGear scene install
+        uses: actions/upload-artifact@v4
+        with:
+          name: simgear-scene-install
+          path: sg-scene-install
+          retention-days: 7
+
       - name: Upload scene logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -669,4 +683,100 @@ jobs:
           path: |
             sg-scene-configure.log
             sg-scene-build.log
+          retention-days: 7
+
+  m2-scene:
+    name: M2 render with OSG + SimGear scene linked
+    # Renders a scene graph from a module that also links SimGear's graphics
+    # library and initialises its scene features: the combination every later
+    # milestone depends on.
+    runs-on: ubuntu-22.04
+    needs: [deps, osg, simgear-scene]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Emscripten ${{ env.EMSDK_VERSION }}
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+
+      - name: Fetch OSG wasm install
+        uses: actions/download-artifact@v4
+        with:
+          name: osg-install
+          path: osg-install
+
+      - name: Fetch SimGear scene install
+        uses: actions/download-artifact@v4
+        with:
+          name: simgear-scene-install
+          path: sg-install
+
+      - name: Fetch wasm deps
+        uses: actions/download-artifact@v4
+        with:
+          name: wasm-deps
+          path: deps-install
+
+      - name: Build M2 harness
+        run: |
+          set -euo pipefail
+          mkdir -p m2
+          emcc -c -pthread wasm/shim/getrandom.c -o shim-getrandom.o
+          emcc -c -pthread wasm/shim/pthread_setname_np.c -o shim-pthread.o
+          em++ wasm/m2/scene.cxx \
+            ${PORT_FLAGS} \
+            -pthread \
+            -include "$GITHUB_WORKSPACE/wasm/shim/gl_gles3_compat.h" \
+            -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 \
+            -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sSTACK_SIZE=5242880 \
+            -sEXPORTED_RUNTIME_METHODS=ccall,cwrap \
+            --shell-file wasm/m2/index.html \
+            -O1 -DGL_GLEXT_PROTOTYPES \
+            -Iosg-install/include -Isg-install/include \
+            -o m2/scene.html \
+            -Losg-install/lib -Lsg-install/lib \
+            -lSimGearScene -lSimGearCore \
+            -losgViewer -losgDB -losgGA -losgUtil -losgText -losg -lOpenThreads \
+            deps-install/lib/liblzma.a deps-install/lib/libcares.a deps-install/lib/libcurl.a \
+            shim-getrandom.o shim-pthread.o
+          ls -la m2
+
+      - name: Install headless browser
+        run: |
+          set -euo pipefail
+          npm init -y >/dev/null 2>&1 || true
+          npm install playwright@1.47.2
+          npx playwright install --with-deps chromium
+
+      - name: Run M2 in the browser
+        env:
+          SMOKE_URL: http://127.0.0.1:8102/scene.html
+          SMOKE_OUT: m2
+          SMOKE_MARKER: 'M2 OK'
+          SMOKE_WAIT_MS: '40000'
+        run: |
+          set -euo pipefail
+          python3 wasm/serve.py 8102 m2 > m2-http.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8102/scene.html >/dev/null && break
+            sleep 1
+          done
+          node wasm/smoke/capture.mjs
+
+      - name: Upload M2 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m2-render
+          path: |
+            m2/scene.html
+            m2/scene.js
+            m2/scene.wasm
+            m2/screenshot.png
+            m2/console.log
+            m2/page-log.txt
+            m2/result.json
+            m2-http.log
           retention-days: 7
