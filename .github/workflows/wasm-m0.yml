@@ -876,7 +876,7 @@ jobs:
 
       - name: Run M3 in the browser
         env:
-          SMOKE_URL: http://127.0.0.1:8103/model.html
+          SMOKE_URL: http://127.0.0.1:8103/model.html?glcheck=1
           SMOKE_OUT: m3
           SMOKE_MARKER: 'MESH OK'
           SMOKE_WAIT_MS: '60000'

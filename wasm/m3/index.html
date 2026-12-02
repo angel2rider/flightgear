@@ -72,6 +72,36 @@
 
   window.addEventListener('error', e => { log('JS error: ' + e.message, 'err'); });
 
+  // Opt-in GL call tracer (?glcheck=1): wraps every WebGL entry point and
+  // reports the first call that raises an error, with its arguments. This is
+  // how we find which state call WebGL2 rejects under the GLES2 profile
+  // without a native debugger.
+  if (location.search.includes('glcheck')) {
+    const seen = new Set();
+    const wrap = (proto) => {
+      if (!proto) return;
+      for (const name of Object.getOwnPropertyNames(proto)) {
+        if (name === 'constructor') continue;
+        const desc = Object.getOwnPropertyDescriptor(proto, name);
+        if (!desc || typeof desc.value !== 'function') continue;
+        const orig = desc.value;
+        proto[name] = function (...args) {
+          const r = orig.apply(this, args);
+          const err = this.getError();
+          if (err && !seen.has(name + err)) {
+            seen.add(name + err);
+            const a = args.map(x => (typeof x === 'number' ? x : String(x))).slice(0, 6);
+            log('GL ERROR 0x' + err.toString(16) + ' after ' + name + '(' + a.join(', ') + ')', 'err');
+          }
+          return r;
+        };
+      }
+    };
+    wrap(window.WebGLRenderingContext && WebGLRenderingContext.prototype);
+    wrap(window.WebGL2RenderingContext && WebGL2RenderingContext.prototype);
+    log('GL tracer active');
+  }
+
   var Module = {
     print: t => log(t),
     printErr: t => log(t, 'err'),
