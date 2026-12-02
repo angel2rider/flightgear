@@ -218,10 +218,13 @@ int main()
     const char* glVersion = reinterpret_cast<const char*>(glGetString(GL_VERSION));
     const char* glVendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
     std::printf("M2 SimGear scene: initialising\n");
-    simgear::SGSceneFeatures::instance()->setTextureCompressionEnabled(false);
-    simgear::SGSceneFeatures::instance()->setTextureCacheCompression(false);
-    std::printf("M2 SimGear scene: features initialised (texture cache = %s)\n",
-                simgear::SGSceneFeatures::instance()->getTextureCacheCompression() ? "on" : "off");
+    SGSceneFeatures* features = SGSceneFeatures::instance();
+    features->setTextureCacheActive(false);
+    features->setTextureCacheCompressionActive(false);
+    features->setVPBActive(false);
+    std::printf("M2 SimGear scene: features initialised (max texture size %d, VPB %s)\n",
+                features->getMaxTextureSize(),
+                features->getVPBActive() ? "on" : "off");
 
     std::printf("M0 GL_VERSION: %s\n", glVersion ? glVersion : "(null)");
     std::printf("M0 GL_VENDOR:  %s\n", glVendor ? glVendor : "(null)");
