@@ -23,7 +23,7 @@ index af4ae11..4d5a047 100644
  # configure a header file to pass some of the CMake settings
  # to the source code
 diff --git a/simgear/CMakeLists.txt b/simgear/CMakeLists.txt
-index 7a2f739..bf076e8 100644
+index 7a2f739..41e9841 100644
 --- a/simgear/CMakeLists.txt
 +++ b/simgear/CMakeLists.txt
 @@ -54,6 +54,13 @@ foreach( mylibfolder
@@ -40,6 +40,25 @@ index 7a2f739..bf076e8 100644
      add_subdirectory(${mylibfolder})
  endforeach( mylibfolder )
  
+@@ -202,10 +209,13 @@ if(NOT SIMGEAR_HEADLESS)
+         target_include_directories(SimGearScene PRIVATE ${OPENAL_INCLUDE_DIR} )
+     endif()
+ 
+-    if (SG_HARFBUZZ_WITH_STYLE)
+-      target_link_libraries(SimGearScene PUBLIC Pango::Pango)
+-    else ()
+-      find_package(Freetype REQUIRED)
+-      target_link_libraries(SimGearScene PUBLIC Freetype::Freetype Pango::Pango)
++    # Pango is only needed by the canvas, which a browser profile can omit.
++    if (SIMGEAR_WITH_CANVAS)
++      if (SG_HARFBUZZ_WITH_STYLE)
++        target_link_libraries(SimGearScene PUBLIC Pango::Pango)
++      else ()
++        find_package(Freetype REQUIRED)
++        target_link_libraries(SimGearScene PUBLIC Freetype::Freetype Pango::Pango)
++      endif()
+     endif()
+ endif()
 diff --git a/simgear/canvas/events/CMakeLists.txt b/simgear/canvas/events/CMakeLists.txt
 index 87e8716..bba2551 100644
 --- a/simgear/canvas/events/CMakeLists.txt
