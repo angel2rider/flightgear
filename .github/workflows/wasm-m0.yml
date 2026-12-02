@@ -627,6 +627,8 @@ jobs:
             -DSIMGEAR_HEADLESS=OFF \
             -DSIMGEAR_WITH_CANVAS=OFF \
             -DENABLE_SOUND=OFF \
+            -DUSE_AEONWAVE=OFF \
+            -DUSE_OPENALSOFT=OFF \
             -DENABLE_CYCLONE=OFF \
             -DENABLE_TESTS=OFF \
             -DENABLE_PKGUTIL=OFF \
