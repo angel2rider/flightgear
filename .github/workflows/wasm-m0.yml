@@ -645,8 +645,8 @@ jobs:
             -DLIBLZMA_LIBRARY="$PWD/../deps-install/lib/liblzma.a" \
             -DCMAKE_LIBRARY_PATH="$PWD/../osg-install/lib" \
             -DCMAKE_INCLUDE_PATH="$PWD/../osg-install/include" \
-            -DCMAKE_C_FLAGS="-O2 ${PORT_FLAGS} -pthread -DHAVE_GETENTROPY=1" \
-            -DCMAKE_CXX_FLAGS="-O2 ${PORT_FLAGS} -pthread -DHAVE_GETENTROPY=1 -Wno-register -Wno-deprecated-declarations -include $GITHUB_WORKSPACE/wasm/shim/gl_gles3_compat.h" \
+            -DCMAKE_C_FLAGS="-O2 ${PORT_FLAGS} -pthread -DHAVE_GETENTROPY=1 -I$EMSDK/upstream/emscripten/cache/sysroot/include/AL" \
+            -DCMAKE_CXX_FLAGS="-O2 ${PORT_FLAGS} -pthread -DHAVE_GETENTROPY=1 -Wno-register -Wno-deprecated-declarations -I$EMSDK/upstream/emscripten/cache/sysroot/include/AL -include $GITHUB_WORKSPACE/wasm/shim/gl_gles3_compat.h" \
             -DCMAKE_EXE_LINKER_FLAGS="-pthread $GITHUB_WORKSPACE/shim-pthread.o $GITHUB_WORKSPACE/shim-getrandom.o" \
             2>&1 | tee ../sg-scene-configure.log
 
