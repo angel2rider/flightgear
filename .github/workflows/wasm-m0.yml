@@ -840,10 +840,14 @@ jobs:
       - name: Build M3 harness
         run: |
           set -euo pipefail
-          mkdir -p m3 assets
-          cp fgdata/Aircraft/ufo/Models/ufo.ac assets/
-          cp fgdata/Aircraft/ufo/Models/*.rgb assets/ 2>/dev/null || true
-          cp fgdata/Aircraft/ufo/Models/*.png assets/ 2>/dev/null || true
+          mkdir -p m3/assets
+          cp fgdata/Aircraft/ufo/Models/ufo.ac m3/assets/
+          cp fgdata/Aircraft/ufo/Models/*.rgb m3/assets/ 2>/dev/null || true
+          cp fgdata/Aircraft/ufo/Models/*.png m3/assets/ 2>/dev/null || true
+          # The page streams these over HTTP rather than preloading them, and
+          # caches them in the browser between visits.
+          cp wasm/m3/index.html m3/index.html
+          python3 -c "import json,os; fs=sorted(os.listdir('m3/assets')); json.dump({'files':fs}, open('m3/assets.json','w')); print(fs)"
           echo "---- available osg plugins ----"
           ls osg-install/lib/osgPlugins-3.6.5/ | grep -E 'png|rgb|osg\b|serializers_osg' || true
           emcc -c -pthread wasm/shim/getrandom.c -o shim-getrandom.o
@@ -855,9 +859,8 @@ jobs:
             -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 \
             -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=536870912 -sSTACK_SIZE=5242880 \
             -sFORCE_FILESYSTEM=1 \
-            -sEXPORTED_RUNTIME_METHODS=ccall,cwrap \
-            --preload-file assets@/assets \
-            --shell-file wasm/m3/index.html \
+            -sMODULARIZE=1 -sEXPORT_NAME=FGModule -sINVOKE_RUN=0 \
+            -sEXPORTED_RUNTIME_METHODS=FS,callMain \
             -O1 -DGL_GLEXT_PROTOTYPES \
             -Iosg-install/include -Isg-install/include -Isimgear-src \
             -o m3/model.html \
@@ -878,7 +881,7 @@ jobs:
 
       - name: Run M3 in the browser
         env:
-          SMOKE_URL: http://127.0.0.1:8103/model.html?glcheck=1
+          SMOKE_URL: http://127.0.0.1:8103/index.html?glcheck=1
           SMOKE_OUT: m3
           SMOKE_MARKER: 'MESH OK'
           SMOKE_WAIT_MS: '60000'
@@ -887,7 +890,7 @@ jobs:
           set -euo pipefail
           python3 wasm/serve.py 8103 m3 > m3-http.log 2>&1 &
           for i in $(seq 1 30); do
-            curl -sf http://127.0.0.1:8103/model.html >/dev/null && break
+            curl -sf http://127.0.0.1:8103/index.html >/dev/null && break
             sleep 1
           done
           node wasm/smoke/capture.mjs
@@ -898,10 +901,10 @@ jobs:
         with:
           name: m3-model
           path: |
-            m3/model.html
+            m3/index.html
+            m3/assets.json
             m3/model.js
             m3/model.wasm
-            m3/model.data
             m3/screenshot.png
             m3/console.log
             m3/page-log.txt
