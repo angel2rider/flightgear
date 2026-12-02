@@ -809,6 +809,14 @@ jobs:
           git sparse-checkout set Aircraft/ufo
           ls -la Aircraft/ufo/Models/
 
+      # SimGear's install tree does not ship the scene/model headers, so take
+      # the source tree for headers alongside the installed libraries.
+      - name: Fetch SimGear headers
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch next https://gitlab.com/flightgear/simgear.git simgear-src
+          ls simgear-src/simgear/scene/model/ReaderWriterAC3D.hxx
+
       - name: Fetch OSG wasm install
         uses: actions/download-artifact@v4
         with:
@@ -847,7 +855,7 @@ jobs:
             --preload-file assets@/assets \
             --shell-file wasm/m3/index.html \
             -O1 -DGL_GLEXT_PROTOTYPES \
-            -Iosg-install/include -Isg-install/include \
+            -Iosg-install/include -Isg-install/include -Isimgear-src \
             -o m3/model.html \
             -Losg-install/lib -Lsg-install/lib \
             -lSimGearScene -lSimGearCore \
