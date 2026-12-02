@@ -171,7 +171,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: osg-install
-          key: osg-wasm-fg-${{ env.OSG_BRANCH }}-emsdk${{ env.EMSDK_VERSION }}-v2
+          key: osg-wasm-fg-${{ env.OSG_BRANCH }}-emsdk${{ env.EMSDK_VERSION }}-v3
 
       - name: Build OpenSceneGraph
         if: steps.osg-cache.outputs.cache-hit != 'true'
@@ -217,8 +217,8 @@ jobs:
             -DCMAKE_DISABLE_FIND_PACKAGE_GLIB=1 \
             -DCMAKE_DISABLE_FIND_PACKAGE_TIFF=1 \
             -DCMAKE_DISABLE_FIND_PACKAGE_GDAL=1 \
-            -DCMAKE_C_FLAGS="-O2 ${PORT_FLAGS}" \
-            -DCMAKE_CXX_FLAGS="-O2 ${PORT_FLAGS} -Wno-register -Wno-deprecated-declarations"
+            -DCMAKE_C_FLAGS="-O2 ${PORT_FLAGS} -pthread" \
+            -DCMAKE_CXX_FLAGS="-O2 ${PORT_FLAGS} -pthread -Wno-register -Wno-deprecated-declarations"
           # -k 0: keep going after a failure so one run reports every broken
           # translation unit instead of hiding them behind the first error.
           ninja -k 0 -j"$(nproc)" || true
@@ -267,6 +267,7 @@ jobs:
           # em++ (not emcc) so the C++ runtime, including operator new, is linked.
           em++ wasm/smoke/smoke.cxx \
             ${PORT_FLAGS} \
+            -pthread \
             -sMIN_WEBGL_VERSION=2 \
             -sMAX_WEBGL_VERSION=2 \
             -sALLOW_MEMORY_GROWTH=1 \
@@ -295,7 +296,8 @@ jobs:
           SMOKE_OUT: smoke
         run: |
           set -euo pipefail
-          (cd smoke && python3 -m http.server 8099 --bind 127.0.0.1 >../http.log 2>&1 &)
+          # SharedArrayBuffer (needed by pthreads) requires cross-origin isolation.
+          python3 wasm/serve.py 8099 smoke > http.log 2>&1 &
           for i in $(seq 1 30); do
             curl -sf http://127.0.0.1:8099/smoke.html >/dev/null && break
             sleep 1
