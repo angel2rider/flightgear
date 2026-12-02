@@ -110,6 +110,40 @@ browser at ~61 fps.
 | `strerror_r` | `_GNU_SOURCE` is defined but returns `int` (musl-style) — select by overload |
 | **threads** | **log stream is an `SGThread`; the first `SG_LOG` constructs a `std::thread`. Without `-pthread` the module aborts.** The library must be built with `-pthread`, and pages must be served with **COOP/COEP** so `SharedArrayBuffer` exists |
 
+## M2 foundation result (measured) — PASSED
+
+`libSimGearScene.a` (7.6 MB) and `libSimGearCore.a` (25 MB) both cross-compile
+to wasm. `wasm/m2/scene.cxx` links them into a renderer and initialises
+`SGSceneFeatures`:
+
+    M2 SimGear scene: features initialised (max texture size 4096, VPB off)
+    M0 GL_VERSION: OpenGL ES 3.0 (WebGL 2.0 (OpenGL ES 3.0 Chromium))
+    M2 OK: OSG + SimGear scene linked, entering render loop
+    M2 GL error: 0x0000
+
+The indexed cube still renders (19.2% of the canvas, 1278 distinct colours), so
+the graphics stack and SimGear's scene library coexist in one module.
+
+### The browser profile
+
+Pango is used only by `simgear/canvas`, and nothing outside it references canvas,
+so the port builds a profile that keeps the graphics stack (terrain, models,
+effects, sound via OpenAL) and drops the Canvas 2D UI layer for HTML to replace.
+
+    -DSIMGEAR_HEADLESS=OFF      # keep the graphics stack
+    -DSIMGEAR_WITH_CANVAS=OFF   # no Pango / glib / harfbuzz
+    -DUSE_AEONWAVE=OFF          # Emscripten ships OpenAL
+
+### Element-buffer bug (fixed, worth upstreaming)
+
+`osg::VertexArrayState::bindElementBufferObject` compiled a dirty element buffer
+without binding it first, while `compileBuffer()` uploads through `glBufferData`
+on whatever buffer happens to be bound. With several element buffers per
+`Geometry` — every real model and terrain tile — each upload landed in the wrong
+buffer and later primitive sets drew out of range (`GL_INVALID_VALUE`). Fixed in
+`wasm/patches/osg-ebo-bind.patch`; the M0 harness now uses six element buffers
+and reports `GL error: 0x0000`.
+
 ## Porting findings (these will bite again in M1/M2)
 
 1. **`std::mem_fun_ref` / `std::ptr_fun` / `std::not1` are gone in C++17.**
