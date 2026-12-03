@@ -1,10 +1,16 @@
-# Browser / WebAssembly port — M0: toolchain proof
+# Browser / WebAssembly port
 
-This directory holds the scaffolding for building FlightGear for the web
-(WebAssembly + WebGL2/GLES2, WebGPU via Emscripten's GLES translation layer).
+Scaffolding for building FlightGear for the web (WebAssembly + WebGL2/GLES2;
+WebGPU only via Emscripten's GLES translation layer).
 
-**Status: M0 in progress.** Nothing from `flightgear/` is compiled yet. The goal of M0
-is narrow and deliberate:
+> **Picking this up? Read [`HANDOFF.md`](HANDOFF.md) first** — it has the status,
+> the verification commands, every workaround with its reason, and the traps.
+> This file is the chronological log of what each milestone proved.
+
+**Status: M0–M3 foundations passed, all verified on CI.** FlightGear's own
+`src/` is **not** compiled yet — that is the remaining work.
+
+The M0 goal was narrow and deliberate:
 
 > Prove that the exact dependency stack FlightGear needs — Emscripten →
 > OpenSceneGraph (GLES2 profile) → SimGear — cross-compiles to wasm and renders a
@@ -190,7 +196,7 @@ call that raises an error, with its arguments:
 That identified the LOD-bias call immediately. Keep it: it is the tool that turns
 "invalid enumerant" warnings into a concrete fix.
 
-## Porting findings (these will bite again in M1/M2)
+## Additional environment findings
 
 1. **`std::mem_fun_ref` / `std::ptr_fun` / `std::not1` are gone in C++17.**
    OSG 3.6.5 still uses all three. See `wasm/patches/osg-cxx17-compat.patch`.
@@ -244,12 +250,19 @@ wasm/smoke/run.sh
 | Qt Widgets/QML | not portable; launcher and dialogs must be rebuilt in Canvas/HTML |
 | Sentry | needs rework |
 
-## Milestones
+## Milestones — as actually built
 
-- **M0** toolchain + OSG + SimGear build, one frame rendered ← *here*
-- **M1** headless property tree + FDM stepping driven by `requestAnimationFrame`
-- **M2** WebGL2 terrain + aircraft
-- **M3** input, controls, audio
-- **M4** fgdata streaming, aircraft/scenery packs, HTML launcher
-- **M5** instruments, autopilot, ATC, AI, multiplayer bridge
-- **M6** threads, WebGPU path, performance, parity checklist
+The labels drifted from the original plan: these gates are *foundations*, not features.
+
+- **M0** toolchain + OSG GLES2 + one indexed frame in WebGL2 — **passed**
+- **M1** property tree + `SGSubsystemMgr` stepping from `requestAnimationFrame` — **passed**
+- **M2** `libSimGearScene.a` links and `SGSceneFeatures` initialises — **passed**
+- **M3** real fgdata aircraft (`ufo.ac`) streamed over HTTP, textured, rendered — **passed**
+
+Still to do (see `HANDOFF.md` §8 for the order):
+
+- **Terrain** — quad-tree, tiles, pack fetching
+- **Application** — compile `src/`, remove Qt (115 files / ~35k lines), replace sockets
+- **Threads / WebGPU / performance** — COOP/COEP in production, optional WebGPU path
+
+Note: "M3 passed" does **not** mean input and audio exist.
