@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FlightGear M4 — real terrain tile, parsed by SimGear</title>
+<style>
+  :root { --bg:#0e1116; --panel:#151a21; --line:#26303c; --ink:#e6edf3; --dim:#9aa7b4;
+          --green:#3fb950; --red:#f0575f; --blue:#4c9eff; --mono:ui-monospace,Menlo,monospace; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  .bar { display:flex; align-items:center; gap:12px; padding:10px 16px;
+         border-bottom:1px solid var(--line); background:var(--panel); }
+  .bar b { font:700 12px/1 var(--mono); letter-spacing:.14em; text-transform:uppercase; color:var(--blue); }
+  .bar span { color:var(--dim); font-size:12px }
+  #status { margin-left:auto; font:600 11px/1 var(--mono); letter-spacing:.1em;
+            text-transform:uppercase; color:var(--dim); }
+  #status.ok { color:var(--green) } #status.bad { color:var(--red) }
+  #wrap { display:flex; height:calc(100vh - 41px) }
+  #canvas-wrap { flex:1; display:flex; align-items:center; justify-content:center; background:#000 }
+  canvas { display:block; max-width:100%; max-height:100% }
+  #log { width:400px; border-left:1px solid var(--line); background:var(--panel);
+         overflow:auto; padding:12px 14px; font:11.5px/1.55 var(--mono); color:#b9c7d5; }
+  #log h3 { margin:0 0 8px; font-size:10.5px; letter-spacing:.12em; text-transform:uppercase;
+            color:var(--dim); font-weight:600 }
+  #log .l { white-space:pre-wrap; word-break:break-word; padding:1px 0 }
+  #log .err { color:#ff9ba1 } #log .ok { color:#8ce39a } #log .asset { color:#8fc7ff }
+  #boot { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center;
+          justify-content:center; gap:14px; background:var(--bg); z-index:10 }
+  #boot .t { font:600 11px/1 var(--mono); letter-spacing:.16em; text-transform:uppercase; color:var(--dim) }
+  #bar { width:300px; height:4px; background:#202934; border-radius:99px; overflow:hidden }
+  #bar i { display:block; height:100%; width:0%; background:var(--blue); border-radius:99px; transition:width .25s }
+</style>
+</head>
+<body>
+<div class="bar">
+  <b>FlightGear · M4</b>
+  <span>real BTG terrain tile · parsed by SimGear · WebGL2</span>
+  <span id="status">booting</span>
+</div>
+<div id="wrap">
+  <div id="canvas-wrap"><canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas></div>
+  <div id="log"><h3>Runtime log</h3><div id="lines"></div></div>
+</div>
+<div id="boot-overlay">
+  <div class="t" id="bootlabel">fetching wasm module</div>
+  <div id="bar"><i></i></div>
+  <div class="t" id="pct"></div>
+</div>
+
+<script src="terrain.js"></script>
+<script>
+  const lines = document.getElementById('lines');
+  const statusEl = document.getElementById('status');
+  const bootOverlay = document.getElementById('boot-overlay');
+  const barFill = document.querySelector('#bar i');
+  const pctEl = document.getElementById('pct');
+  const bootLabel = document.getElementById('bootlabel');
+
+  function log(text, cls) {
+    const d = document.createElement('div');
+    d.className = 'l' + (cls ? ' ' + cls : '');
+    d.textContent = text;
+    lines.appendChild(d);
+    lines.scrollTop = lines.scrollHeight;
+  }
+  function progress(fraction, label) {
+    barFill.style.width = Math.max(0, Math.min(1, fraction)) * 100 + '%';
+    pctEl.textContent = Math.round(fraction * 100) + '%';
+    if (label) bootLabel.textContent = label;
+  }
+
+  // ---- GL call tracer (?glcheck=1) -------------------------------------
+  // Wraps the WebGL entry points and reports the first call that raises an
+  // error with its arguments. This is how the port finds state calls WebGL2
+  // rejects under a GLES2 profile.
+  if (location.search.includes('glcheck')) {
+    const seen = new Set();
+    const gl1GetError = WebGLRenderingContext.prototype.getError;
+    const gl2Proto = window.WebGL2RenderingContext && WebGL2RenderingContext.prototype;
+    const getErrorFor = (ctx) =>
+      (gl2Proto && window.WebGL2RenderingContext && ctx instanceof WebGL2RenderingContext)
+        ? gl2Proto.getError : gl1GetError;
+    const wrap = (proto) => {
+      if (!proto) return;
+      for (const name of Object.getOwnPropertyNames(proto)) {
+        if (name === 'constructor' || name === 'getError') continue;
+        const desc = Object.getOwnPropertyDescriptor(proto, name);
+        if (!desc || typeof desc.value !== 'function') continue;
+        const orig = desc.value;
+        proto[name] = function (...args) {
+          const r = orig.apply(this, args);
+          const err = getErrorFor(this).call(this);
+          if (err && !seen.has(name + err)) {
+            seen.add(name + err);
+            log('GL ERROR 0x' + err.toString(16) + ' after ' + name + '(' +
+                args.slice(0, 6).map(String).join(', ') + ')', 'err');
+          }
+          return r;
+        };
+      }
+    };
+    wrap(WebGLRenderingContext.prototype);
+    wrap(gl2Proto);
+    log('GL tracer active');
+  }
+
+  // ---- asset streaming -------------------------------------------------
+  // fgdata is far too large to preload, so assets are fetched over HTTP into
+  // the Emscripten filesystem before main() runs, and kept in the Cache API so
+  // a second visit is instant.
+  const CACHE_NAME = 'fg-assets-v1';
+
+  async function installAssets(mod, manifest) {
+    const FS = mod.FS;
+    try { FS.mkdir('/assets'); } catch (e) { /* already exists */ }
+
+    let cache = null;
+    try { cache = await caches.open(CACHE_NAME); } catch (e) { log('Cache API unavailable: ' + e, 'err'); }
+
+    let done = 0;
+    for (const file of manifest.files) {
+      const url = 'assets/' + file;
+      let bytes = null;
+      let source = 'cache';
+
+      if (cache) {
+        const hit = await cache.match(url);
+        if (hit) bytes = new Uint8Array(await hit.arrayBuffer());
+      }
+      if (!bytes) {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('fetch ' + url + ' -> ' + res.status);
+        bytes = new Uint8Array(await res.arrayBuffer());
+        source = 'network';
+        if (cache) { try { await cache.put(url, new Response(bytes)); } catch (e) {} }
+      }
+
+      FS.writeFile('/assets/' + file, bytes);
+      ++done;
+      log('asset ' + file + ' (' + bytes.length + ' B, ' + source + ')', 'asset');
+      progress(0.55 + 0.4 * (done / manifest.files.length), 'streaming assets');
+    }
+  }
+
+  async function startApplication() {
+    progress(0.05, 'fetching wasm module');
+    const mod = await FGModule({
+      canvas: document.getElementById('canvas'),
+      print: (t) => log(t),
+      printErr: (t) => log(t, 'err'),
+      locateFile: (p) => p,
+    });
+    progress(0.5, 'loading assets');
+
+    let manifest = { files: [] };
+    try {
+      const res = await fetch('assets.json');
+      if (res.ok) manifest = await res.json();
+      else log('no assets.json; expecting preloaded assets', 'err');
+    } catch (e) {
+      log('manifest fetch failed: ' + e, 'err');
+    }
+
+    await installAssets(mod, manifest);
+
+    progress(0.98, 'starting');
+    bootOverlay.style.display = 'none';
+    statusEl.textContent = 'running';
+    statusEl.className = 'ok';
+    mod.callMain([]);
+  }
+
+  // model.js defines the FGModule factory; it is loaded above this script.
+  startApplication().catch((e) => {
+    statusEl.textContent = 'failed';
+    statusEl.className = 'bad';
+    log('boot failed: ' + (e && e.message ? e.message : e), 'err');
+  });
+</script>
+</body>
+</html>

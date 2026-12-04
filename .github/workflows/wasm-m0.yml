@@ -911,3 +911,117 @@ jobs:
             m3/result.json
             m3-http.log
           retention-days: 7
+
+  m4-terrain:
+    name: M4 parse a real BTG terrain tile -> osg mesh
+    # SGBinObject::read_bin lives in SimGearCore and has no curl/HTTP
+    # dependency, so a real terrain tile can be parsed and turned into OSG
+    # geometry without the SimGearScene download chain.
+    runs-on: ubuntu-22.04
+    needs: [deps, osg, simgear-scene]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Emscripten ${{ env.EMSDK_VERSION }}
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+
+      - name: Fetch SimGear headers
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch next https://gitlab.com/flightgear/simgear.git simgear-src
+          ls simgear-src/simgear/io/sg_binobj.hxx
+
+      - name: Fetch a real terrain tile
+        run: |
+          set -euo pipefail
+          mkdir -p m4/assets
+          curl -fsSL -o m4/assets/EGKL.btg.gz \
+            "https://flightgear.sourceforge.net/scenery/Terrain/e000n50/e000n50/EGKL.btg.gz"
+          ls -la m4/assets/
+
+      - name: Fetch OSG wasm install
+        uses: actions/download-artifact@v4
+        with:
+          name: osg-install
+          path: osg-install
+
+      - name: Fetch SimGear scene install
+        uses: actions/download-artifact@v4
+        with:
+          name: simgear-scene-install
+          path: sg-install
+
+      - name: Fetch wasm deps
+        uses: actions/download-artifact@v4
+        with:
+          name: wasm-deps
+          path: deps-install
+
+      - name: Build M4 harness
+        run: |
+          set -euo pipefail
+          cp wasm/m4/index.html m4/index.html
+          python3 -c "import json,os; fs=sorted(os.listdir('m4/assets')); json.dump({'files':fs}, open('m4/assets.json','w')); print(fs)"
+          emcc -c -pthread wasm/shim/getrandom.c -o shim-getrandom.o
+          emcc -c -pthread wasm/shim/pthread_setname_np.c -o shim-pthread.o
+          em++ wasm/m4/terrain.cxx \
+            ${PORT_FLAGS} \
+            -pthread \
+            -include "$GITHUB_WORKSPACE/wasm/shim/gl_gles3_compat.h" \
+            -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 \
+            -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=536870912 -sSTACK_SIZE=5242880 \
+            -sFORCE_FILESYSTEM=1 \
+            -sMODULARIZE=1 -sEXPORT_NAME=FGModule -sINVOKE_RUN=0 \
+            -sEXPORTED_RUNTIME_METHODS=FS,callMain \
+            -O1 -DGL_GLEXT_PROTOTYPES \
+            -Iosg-install/include -Isg-install/include -Isimgear-src \
+            -o m4/terrain.js \
+            -L osg-install/lib -Lsg-install/lib \
+            -lSimGearCore -lFGExpat \
+            -losgDB -losgViewer -losgGA -losgUtil -losgText -losg -lOpenThreads \
+            deps-install/lib/liblzma.a deps-install/lib/libcares.a deps-install/lib/libcurl.a \
+            shim-getrandom.o shim-pthread.o
+          ls -la m4
+
+      - name: Install headless browser
+        run: |
+          set -euo pipefail
+          npm init -y >/dev/null 2>&1 || true
+          npm install playwright@1.47.2
+          npx playwright install --with-deps chromium
+
+      - name: Run M4 in the browser
+        env:
+          SMOKE_URL: http://127.0.0.1:8104/index.html?glcheck=1
+          SMOKE_OUT: m4
+          SMOKE_MARKER: 'M4 OK'
+          SMOKE_WAIT_MS: '60000'
+          SMOKE_SETTLE_MS: '2500'
+        run: |
+          set -euo pipefail
+          python3 wasm/serve.py 8104 m4 > m4-http.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8104/index.html >/dev/null && break
+            sleep 1
+          done
+          node wasm/smoke/capture.mjs
+
+      - name: Upload M4 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m4-terrain
+          path: |
+            m4/index.html
+            m4/assets.json
+            m4/terrain.js
+            m4/terrain.wasm
+            m4/screenshot.png
+            m4/console.log
+            m4/page-log.txt
+            m4/result.json
+            m4-http.log
+          retention-days: 7
