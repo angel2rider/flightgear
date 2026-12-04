@@ -21,6 +21,7 @@
 #include <SDL2/SDL.h>
 
 #include <osg/GL>
+#include <osg/Camera>
 #include <osg/Geode>
 #include <osg/Geometry>
 #include <osg/Group>
@@ -60,8 +61,56 @@ static void report(const char* fmt, ...) {
 namespace {
 
 osgViewer::Viewer* g_viewer = nullptr;
-int g_frame = 0;
 unsigned g_reportedGlError = 0;
+bool g_reportedFirstFrame = false;
+
+// Runs at the very end of the render stage, BEFORE osgViewer swaps buffers.
+// Reading pixels after frame() returns is a race: WebGL makes the drawing
+// buffer undefined once it is presented, so the readback could see only the
+// clear colour and report a blank scene that actually rendered fine. Reading
+// here also lets us prove rasterisation instead of trusting glGetError(), which
+// the ?glcheck=1 JS tracer consumes after every call (so it always reads 0).
+struct PixelProbeCallback : public osg::Camera::DrawCallback
+{
+    void operator()(osg::RenderInfo& renderInfo) const override
+    {
+        if (g_reportedFirstFrame) return;
+        g_reportedFirstFrame = true;
+
+        GLint vp[4] = {0, 0, 0, 0};
+        glGetIntegerv(GL_VIEWPORT, vp);
+        g_reportedGlError = static_cast<unsigned>(glGetError());
+
+        const int w = vp[2] > 0 ? vp[2] : 0;
+        const int h = vp[3] > 0 ? vp[3] : 0;
+        unsigned nonBg = 0, sampled = 0;
+        if (w > 0 && h > 0) {
+            std::vector<unsigned char> px(static_cast<size_t>(w) * h * 4);
+            glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+            // Clear colour is (0.05,0.07,0.10) -> (13,18,26). Any fragment far
+            // from it means real geometry reached the framebuffer.
+            const int cr = 13, cg = 18, cb = 26;
+            for (int y = 0; y < h; y += 2) {
+                for (int x = 0; x < w; x += 2) {
+                    const size_t i = (static_cast<size_t>(y) * w + x) * 4;
+                    const int dr = int(px[i]) - cr;
+                    const int dg = int(px[i + 1]) - cg;
+                    const int db = int(px[i + 2]) - cb;
+                    ++sampled;
+                    if (dr * dr + dg * dg + db * db > 9 * 9) ++nonBg;
+                }
+            }
+        }
+
+        report("M4 RENDER PIXELS nonbg=%u sampled=%u", nonBg, sampled);
+        if (nonBg == 0) {
+            report("M4 RENDER BLANK: no fragment differs from the clear colour");
+        } else {
+            report("M4 RENDER OK viewport=%dx%d gl_error=0x%04x",
+                   vp[2], vp[3], g_reportedGlError);
+        }
+    }
+};
 
 // One iteration of the browser render loop: pump SDL input into OSG's event
 // queue, then draw a frame. Without this the mesh is built but never shown.
@@ -85,17 +134,6 @@ void tick()
     }
 
     g_viewer->frame();
-
-    // Report once, after a real frame has been drawn, so the log proves the
-    // terrain reached the GPU rather than only the scene graph.
-    if (g_frame == 0) {
-        GLint vp[4] = {0, 0, 0, 0};
-        glGetIntegerv(GL_VIEWPORT, vp);
-        g_reportedGlError = static_cast<unsigned>(glGetError());
-        report("M4 RENDER OK viewport=%dx%d gl_error=0x%04x",
-               vp[2], vp[3], g_reportedGlError);
-    }
-    ++g_frame;
 }
 
 } // namespace
@@ -208,6 +246,15 @@ int main(int argc, char** argv) {
                                     : static_cast<osg::PrimitiveSet*>(deu.get()));
     geom->getOrCreateStateSet()->setMode(GL_LIGHTING, osg::StateAttribute::OFF);
 
+    // WebGL2 forbids client-side vertex arrays: glVertexPointer/glVertexAttribPointer
+    // must receive a buffer-object offset, never a CPU pointer. osg::Geometry's
+    // constructor defaults _useVertexBufferObjects to false, so without this the
+    // draw emits raw heap pointers and every call fails with
+    // INVALID_OPERATION "no buffer is bound to enabled attribute" while the
+    // frame still "completes" -- a blank canvas that looks like success.
+    // Must be called after addPrimitiveSet so the DrawElements also gets an EBO.
+    geom->setUseVertexBufferObjects(true);
+
     geode->addDrawable(geom);
 
     osg::ref_ptr<osg::Group> root = new osg::Group();
@@ -248,6 +295,7 @@ int main(int argc, char** argv) {
     camera->setViewport(new osg::Viewport(0, 0, 960, 600));
     camera->setProjectionMatrixAsPerspective(45.0, 960.0 / 600.0, 0.05, 200.0);
     camera->setClearColor(osg::Vec4(0.05f, 0.07f, 0.10f, 1.0f));
+    camera->setFinalDrawCallback(new PixelProbeCallback);
     g_viewer->home();
 
     report("M4 OK");

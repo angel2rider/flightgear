@@ -127,19 +127,32 @@ def derive_thumb(directory, thumb_path):
 def read_catalog(path_or_url, timeout=60):
     """Bytes of the catalogue, transparently decompressed."""
     if re.match(r"^https?://", path_or_url, re.I):
+        # Advertise gzip only. The CDN honours "br" too, and Python's stdlib
+        # cannot decode brotli, so asking for it hands us bytes that
+        # ET.fromstring rejects as "not well-formed ... line 1, column 0".
+        # That failure is silent in CI (the step is best-effort), which is
+        # exactly how the launcher came to be staged with no catalogue.
         req = urllib.request.Request(path_or_url, headers={
-            "Accept-Encoding": "gzip, br",
+            "Accept-Encoding": "gzip",
             "User-Agent": "fg-wasm-catalogue/1",
         })
         with urllib.request.urlopen(req, timeout=timeout) as r:
             data = r.read()
+            encoding = (r.headers.get("Content-Encoding") or "").lower().strip()
     else:
         with open(path_or_url, "rb") as f:
             data = f.read()
-    # gzip magic; brotli would need a non-stdlib dep, so callers should let
-    # urllib negotiate gzip (it always can) rather than br.
+    # gzip magic; check the magic rather than trusting the header, so a cache
+    # or mirror that ignores Accept-Encoding still works.
     if data[:2] == b"\x1f\x8b":
         data = gzip.decompress(data)
+    elif (path_or_url.lower().startswith("http") and
+          encoding not in ("", "identity", "gzip")):
+        # Defensive: never let an unexpected encoding reach the XML parser,
+        # where it fails with an opaque "invalid token: line 1, column 0".
+        raise RuntimeError(
+            "server returned unsupported Content-Encoding %r; cannot decode"
+            % encoding)
     return data
 
 
