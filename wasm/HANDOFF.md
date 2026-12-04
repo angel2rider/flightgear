@@ -233,6 +233,7 @@ actually built reused those labels for **foundations**:
 | M1 | headless flight core | property tree + subsystem manager stepping — **passed** |
 | M2 | terrain + aircraft | (a) SimGear *scene library* links — **passed**; terrain is **not** done |
 | M3 | input/controls/audio | real fgdata aircraft rendered from HTTP-streamed assets — **passed**; input/audio are **not** done |
+| M4 | terrain + aircraft catalogue + launcher | real BTG terrain tile parsed by SimGearCore `SGBinObject` and rendered as an OSG mesh — **passed** (EGKL, v7, 490 verts / 2841 indices, `M4 OK`); catalogue + launcher **not yet built** |
 
 If you write status docs, keep the right-hand column's meaning; the left is
 historical. Do not assume "M3 done" means input and audio exist.
