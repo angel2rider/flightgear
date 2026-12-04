@@ -222,14 +222,21 @@ def parse_apt(text, limit=0):
     return airports, stats
 
 
-def _fill_positions(airports, text):
+def _fill_positions(airports, text, limit=0):
     """Second pass: derive each airport's lat/lon as the mean of its runway
     threshold points, exactly as APTLoader accumulates rwy_lat_accum/rwy_count.
 
     Done separately because the thresholds are consumed while building runway
     entries and we do not retain them on the airport; re-scanning keeps the
     first pass simple.
+
+    `limit` must stay in step with the parse_apt() call that produced
+    `airports`: without it a `--limit 5` smoke run still scanned the whole
+    ~493 MB apt.dat here (77 s for 5 airports). The scan stops at the first
+    header naming an airport we do not want, which is exactly the point
+    parse_apt() broke at.
     """
+    wanted = {a["ident"] for a in airports}
     current = None
     acc = {}
     for raw in text.splitlines():
@@ -242,6 +249,14 @@ def _fill_positions(airports, text):
             continue
         if code in (1, 16, 17) and len(tokens) >= 6:
             ident = tokens[4].upper()
+            if limit and ident not in wanted and len(acc) == len(wanted):
+                # parse_apt(limit=N) broke as soon as it had N airports, so
+                # this header is past its stop point. Only valid once every
+                # wanted id has been opened: a duplicate header for an id we
+                # already hold is also "not in wanted" but can appear early,
+                # and breaking there would leave later airports at 0.0. With
+                # limit unset parse_apt() scans to EOF, so never break.
+                break
             if ident in acc:
                 # Mirror parse_apt's first-wins rule: a repeated header is
                 # dropped wholesale, so the runways that follow it must not be
@@ -297,7 +312,7 @@ def main(argv=None):
 
     text = read_text(args.apt)
     airports, stats = parse_apt(text, limit=args.limit)
-    _fill_positions(airports, text)
+    _fill_positions(airports, text, limit=args.limit)
     airports.sort(key=lambda a: (a["ident"]))
 
     # Runway/helipad lists sorted for stable output.
@@ -319,7 +334,8 @@ def main(argv=None):
         f.write("\n")
 
     size = os.path.getsize(args.out)
-    gz = len(gzip.compress(open(args.out, "rb").read(), 9))
+    with open(args.out, "rb") as f:
+        gz = len(gzip.compress(f.read(), 9))
     print("gen-airports: %d airports, %d runways, %d helipads, %d duplicates, %d bad rows"
           % (len(airports), stats["runways"], stats["helipads"],
              stats["duplicates"], stats["skipped"]))
@@ -399,6 +415,16 @@ def rselftest():
     # EGLL: two v810 thresholds plus one helipad point.
     eq(by["EGLL"]["lat"], round((51.47 + 51.48 + 51.47) / 3, 6), "mean lat incl helipad")
     eq(by["EGLL"]["lon"], round((-0.46 - 0.45 - 0.46) / 3, 6), "mean lon incl helipad")
+
+    # --limit must also bound _fill_positions, not just parse_apt: a smoke run
+    # with --limit 1 must not scan the rest of apt.dat for thresholds. The
+    # second airport's position must stay at its parsed 0.0 default.
+    lim_airports, _lim_stats = parse_apt(sample, limit=1)
+    eq(len(lim_airports), 1, "--limit 1 parses one airport")
+    _fill_positions(lim_airports, sample, limit=1)
+    eq(lim_airports[0]["lat"], round((51.47 + 51.48) / 2, 6),
+       "--limit fills the first airport's position")
+    eq(lim_airports[0]["ident"], "EGKL", "--limit keeps the first header")
 
     # Geodesy: one degree of latitude ~111.19 km, due north -> bearing 0.
     d, b = geodesy(0.0, 0.0, 1.0, 0.0)

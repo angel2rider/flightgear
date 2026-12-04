@@ -568,7 +568,7 @@ launcher should reuse the existing `progress()` fractions and show
 | `wasm/m4/launcher.js` | state model, `buildArgs()`, `localStorage` persistence, airport/aircraft filtering |
 | `wasm/m4/launcher.html` (or edits to `wasm/m4/index.html`) | launcher DOM inside `#boot-overlay`; keeps the `m3` palette/`log`/`progress` helpers |
 | `wasm/tools/gen-launcher-json.py` (or `.mjs`) | CI: scan staged `Aircraft/*/​*-set.xml`, read `sim/description`, emit `launcher.json`; synthesize thumbnails where the set file has none |
-| `wasm/tools/gen-airports-json.py` | CI: parse `apt.dat.gz` rows 1/16/17/10/100/101/102 → `airports.json` |
+| `wasm/tools/gen-airports.py` | CI: parse `apt.dat.gz` rows 1/16/17/10/100/101/102 → `airports.json` |
 | `wasm/modal-stub.cxx` (or a patch under `wasm/patches/`) | replace `MessageBox` entry points (`src/GUI/MessageBox.hxx:29`/`:33`/`:39`) with `#lines` logging |
 | `wasm/m4/CMakeLists.txt` / build script edit | add the two generated JSONs to the staged asset set so `assets.json` stays accurate |
 

@@ -401,7 +401,8 @@ def main(argv=None):
         f.write("\n")
 
     size = os.path.getsize(args.out)
-    gz = len(gzip.compress(open(args.out, "rb").read(), 9))
+    with open(args.out, "rb") as f:
+        gz = len(gzip.compress(f.read(), 9))
     print("gen-catalogue: %d aircraft (%d variants), %d skipped"
           % (len(aircraft), sum(len(e.get("variants", ())) for e in aircraft), skipped))
     print("gen-catalogue: wrote %s (%d B, %d B gzip)" % (args.out, size, gz))
