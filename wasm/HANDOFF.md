@@ -233,10 +233,31 @@ actually built reused those labels for **foundations**:
 | M1 | headless flight core | property tree + subsystem manager stepping — **passed** |
 | M2 | terrain + aircraft | (a) SimGear *scene library* links — **passed**; terrain is **not** done |
 | M3 | input/controls/audio | real fgdata aircraft rendered from HTTP-streamed assets — **passed**; input/audio are **not** done |
-| M4 | terrain + aircraft catalogue + launcher | real BTG terrain tile parsed by SimGearCore `SGBinObject` and rendered as an OSG mesh — **passed** (EGKL, v7, 490 verts / 2841 indices, `M4 OK`); catalogue + launcher **not yet built** |
+| M4 | terrain + aircraft catalogue + launcher | real BTG terrain tile parsed by SimGearCore `SGBinObject` and rendered as an OSG mesh (EGKL, v7, 490 verts / 2841 indices); FGAddon catalogue generator (674 packages) + apt.dat airports generator (34,074 airports) + HTML launcher replacing fglauncher/fgqmlui are built and committed. Proof status: see the "M4 gate honesty" note below — an `M4 OK` line is **not** proof of pixels |
 
 If you write status docs, keep the right-hand column's meaning; the left is
 historical. Do not assume "M3 done" means input and audio exist.
+
+### M4 gate honesty (read before trusting a green run)
+
+`M4 OK` is printed from `main()` before the main loop starts; it proves the
+scene graph was *built*, nothing more. `M4 RENDER OK` is now printed from a
+`Camera::setFinalDrawCallback` that runs inside the render stage, before
+`swapBuffers()`, after a `glReadPixels` sampled the framebuffer. Two traps are
+recorded here because both produced false greens:
+
+- **Never gate on `glGetError()`.** The `?glcheck=1` JS tracer calls
+  `glGetError()` after every GL entry point to attribute errors to a call name,
+  which consumes the error flag. A later `glGetError()` therefore reads
+  `0x0000` even while the log is full of `INVALID_OPERATION`.
+- **Never read pixels after `frame()` returns.** WebGL leaves the drawing buffer
+  undefined once it is presented, so a post-swap read can see only the clear
+  colour and report a blank scene that in fact rendered. Read in the final draw
+  callback, where the buffer is still owned by us.
+
+The current gate prints `M4 RENDER PIXELS nonbg=<n> sampled=<n>` and withholds
+`M4 RENDER OK` when `nonbg == 0`. Cross-check a green run by decoding
+`screenshot.png` and confirming the canvas region is not uniformly `(13,18,26)`.
 
 ---
 
