@@ -18,9 +18,14 @@
 #
 #   * `model` is the set-file path *inside the zip*. It cannot be derived as
 #     "<dir>/<id>-set.xml": 499 of 674 entries have dir != id, and ASK13's zip
-#     carries two set files. It comes from the <thumbnail> rule below only when
-#     the catalogue states it; otherwise it is left empty and CI's zip-listing
-#     step fills it in. Guessing here would ship 499 broken entries.
+#     carries two set files. It is taken from <model>/<set-file> only when the
+#     catalogue states it; otherwise it is left empty. Note: catalog.xml has
+#     *zero* such direct children today, so `model` is "" for all 674 entries.
+#     There is deliberately no zip-listing pass -- an earlier comment claimed
+#     CI filled this in, but no such step exists. The launcher never reads
+#     `model` (it is carried only for a future per-aircraft loader), so the
+#     empty value is honest, not a bug. Guessing here would ship 499 broken
+#     entries.
 #   * `thumb` is also not derivable from `id` for the same reason; it is taken
 #     verbatim from <thumbnail-path> (or synthesised from <dir>, which matches
 #     every package that has one).
@@ -157,7 +162,15 @@ def read_catalog(path_or_url, timeout=60):
 
 
 def parse_catalog(data, base):
-    """(aircraft_list, skipped_count) from catalog.xml bytes."""
+    """(aircraft_list, skipped_count) from catalog.xml bytes.
+
+    Ids are made unique here: the launcher keys selection and thumbnails on
+    `id`, so two packages sharing one id would select together. Real FGAddon
+    does contain such a pair (`Lockheed-P-2-Neptune` and the typo'd
+    `Loockheed-P-2-Neptune` both declare id `p2v`), so this is data, not
+    theory. First definition wins, mirroring gen-airports' first-wins rule;
+    the dropped duplicate is counted in `skipped`.
+    """
     root = ET.fromstring(data)
 
     # <base-url> is not always present; fall back to the caller's base.
@@ -169,12 +182,19 @@ def parse_catalog(data, base):
 
     aircraft = []
     skipped = 0
+    seen_ids = set()
     for pkg in root.findall("package"):
         # <git-head> has no <id>; anything else without an id is unusable.
         pid = text_of(pkg, "id")
         if not pid:
             skipped += 1
             continue
+        if pid in seen_ids:
+            # See the docstring: the launcher keys on `id`, so a second
+            # package declaring the same id must not reach the catalogue.
+            skipped += 1
+            continue
+        seen_ids.add(pid)
 
         directory = text_of(pkg, "dir") or pid
         # <thumbnail> is the full path relative to <base-url>; <thumbnail-path>
@@ -434,13 +454,21 @@ def rselftest():
   <package>
     <id>ASK13</id><name>Ask 13</name><dir>ASK13</dir><status>beta</status>
   </package>
+  <package>
+    <id>c172r</id><name>Duplicate 172</name><dir>c172r-dup</dir>
+  </package>
   <git-head><name>head</name></git-head>
 </PropertyList>"""
     aircraft, skipped, base = parse_catalog(sample, DEFAULT_BASE)
-    eq(skipped, 0, "parse ignores git-head (root-level sibling, never a package)")
+    eq(skipped, 1, "parse drops a repeated id (first definition wins)")
     eq(len(aircraft), 2, "parse keeps two aircraft")
     eq(base, "https://example.test/Aircraft-trunk/", "base-url normalised with slash")
+    eq(len({e["id"] for e in aircraft}), len(aircraft),
+       "parse emits unique ids (launcher keys selection on id)")
     by_id = {e["id"]: e for e in aircraft}
+    eq(by_id["c172r"]["name"], "Cessna 172R",
+       "parse keeps the FIRST definition of a repeated id")
+    eq(by_id["c172r"]["dir"], "c172r", "parse keeps the first definition's dir")
     eq(by_id["c172r"]["status"], "production", "parse normalises status")
     eq(by_id["c172r"]["bytes"], 102498, "parse keeps file-size-bytes hint")
     eq(by_id["c172r"]["tags"], ["ga", "piston"], "parse collects tags")

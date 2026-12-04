@@ -35,7 +35,10 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 page.on('console', (msg) => {
     const line = `[${msg.type()}] ${msg.text()}`;
     transcript.push(line);
-    if (msg.text().includes('M0 OK') || msg.text().includes('entering render loop')) {
+    // Honour the configured marker, not a hard-coded 'M0 OK'. The old literal
+    // made this fast path dead for every target whose marker differs (M4 uses
+    // 'M4 RENDER OK'), so success then depended entirely on the DOM poll below.
+    if (msg.text().includes(MARKER) || msg.text().includes('entering render loop')) {
         sawRenderLoop = true;
     }
 });

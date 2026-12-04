@@ -45,6 +45,7 @@
 
   var STATUSES = ['production', 'beta', 'alpha', 'development', 'unknown'];
 
+
   // SimGear's option parsing splices these strings into a property tree; a
   // space or newline there is always a bug, never a legitimate value. The
   // assertion is defensive and is one of the selftest checks.
@@ -225,6 +226,17 @@
       out.thumbBase = str(json.thumbBase);
     }
     out.aircraft = out.aircraft.filter(function (a) { return a.id; });
+    // Selection is keyed on `id` (aircraftCard sets aria-selected and the
+    // grid re-renders by comparing a.id), so a hand-written catalogue with a
+    // repeated id would light up two cards at once. gen-catalogue.py already
+    // dedupes (real FGAddon has a `p2v`/`p2v` pair), but the launcher must
+    // not depend on the generator: keep the first definition, drop the rest.
+    var seen = {};
+    out.aircraft = out.aircraft.filter(function (a) {
+      if (Object.prototype.hasOwnProperty.call(seen, a.id)) return false;
+      seen[a.id] = true;
+      return true;
+    });
     out.count = out.aircraft.length;
     return out;
   }
@@ -444,7 +456,8 @@
 
   /**
    * runSelftest() -> { ok, lines: [{text, cls}], failures: [] }
-   * Pure (no DOM). Used by ?selftest=1 and by CI.
+   * Pure (no DOM). Exercised by the browser CI step that loads
+   * ?selftest=1 and greps the page log for 'LAUNCHER SELFTEST OK'.
    */
   function runSelftest() {
     var lines = [];
@@ -552,15 +565,102 @@
     eq(humanBytes(512), '512 B', 'humanBytes keeps small sizes in bytes');
     eq(humanBytes(null), '\u2014', 'humanBytes is total for missing sizes');
 
+    // --- describeState --------------------------------------------------
+    eq(describeState({ aircraft: 'c172r', airport: 'egkl', runway: '09',
+                       timeofday: 'noon' }),
+       'c172r \u00b7 EGKL rwy 09 \u00b7 noon',
+       'describeState shows aircraft, airport+runway and time');
+    eq(describeState({ airport: 'EGLL' }).indexOf('default aircraft') !== -1, true,
+       'describeState falls back to "default aircraft"');
+    eq(describeState({}).indexOf('default location') !== -1, true,
+       'describeState falls back to "default location"');
+    eq(describeState({}).indexOf('default time') !== -1, true,
+       'describeState falls back to "default time"');
+    eq(describeState({ airport: 'EGLL', parking: 'A12' }),
+       'default aircraft \u00b7 EGLL (active runway) @ A12 \u00b7 default time',
+       'describeState adds parking and the active-runway note');
+    eq(describeState({ airport: 'EGKL', timeofday: 'not-a-time' }),
+       'default aircraft \u00b7 EGKL (active runway) \u00b7 default time',
+       'describeState drops an unknown timeofday, matching buildArgs');
+
+    // --- normalizeAircraft ----------------------------------------------
+    var ac = normalizeAircraft({ id: ' c172r ', name: '', status: 'Beta',
+                                 thumb: 'thumbnails/c172r_thumbnail.jpg',
+                                 thumbW: '171', bytes: '102498',
+                                 'min-fg-version': '2018.2.0',
+                                 tags: [' ga ', '', null],
+                                 variants: [{ id: '4cvPolice', name: '',
+                                              variantOf: '4cv' }, { name: 'orphan' }] });
+    eq(ac.id, 'c172r', 'normalizeAircraft trims the id');
+    eq(ac.name, 'c172r', 'normalizeAircraft falls back to id for a blank name');
+    eq(ac.status, 'beta', 'normalizeAircraft normalises status');
+    eq(ac.statusRaw, 'Beta', 'normalizeAircraft keeps the raw status text');
+    eq(ac.thumbW, 171, 'normalizeAircraft coerces numeric strings');
+    eq(ac.bytes, 102498, 'normalizeAircraft coerces bytes');
+    eq(ac.minFg, '2018.2.0', 'normalizeAircraft accepts the archived min-fg-version key');
+    eq(ac.tags, ['ga'], 'normalizeAircraft trims and drops blank tags');
+    eq(ac.variants.map(function (v) { return v.id; }), ['4cvPolice'],
+       'normalizeAircraft drops variants with no id');
+    eq(ac.variants[0].name, '4cvPolice',
+       'normalizeAircraft falls back to the variant id for a blank name');
+    eq(normalizeAircraft(null).id, '', 'normalizeAircraft(null) invents nothing');
+    eq(normalizeAircraft(undefined).name, '(unnamed)',
+       'normalizeAircraft(undefined) has a stable display name');
+
+    // --- normalizeAirport -----------------------------------------------
+    var ap = normalizeAirport({ ident: 'egll', name: 'London Heathrow',
+                                runways: ['09l',
+                                          { ident: '27r', length: '3902', surface: 'ASP' },
+                                          { lengthM: 1 }],
+                                parkings: [{ name: 'A12' }, { id: 'B7', name: '' }] });
+    eq(ap.icao, 'EGLL', 'normalizeAirport takes ident and upper-cases it');
+    eq(ap.runways.map(function (r) { return r.id; }), ['09L', '27R'],
+       'normalizeAirport accepts string/object runways and drops an id-less one');
+    eq(ap.runways[0].lengthM, null, 'normalizeAirport leaves a bare runway length null');
+    eq(ap.runways[1].lengthM, 3902, 'normalizeAirport accepts the archived `length` key');
+    eq(ap.runways[1].surface, 'ASP', 'normalizeAirport keeps the surface');
+    eq(ap.parking.map(function (p) { return p.id; }), ['A12', 'B7'],
+       'normalizeAirport accepts object parkings');
+    eq(ap.name, 'London Heathrow', 'normalizeAirport keeps the name');
+    eq(normalizeAirport({ name: 'No ident' }).icao, '',
+       'normalizeAirport with no ident yields an empty icao');
+
+    // --- lengthLabel ----------------------------------------------------
+    eq(lengthLabel({ lengthM: 3902 }), '3902 m \u00b7 12802 ft',
+       'lengthLabel converts metres to feet');
+    eq(lengthLabel({ lengthM: 0 }), '', 'lengthLabel hides a zero length');
+    eq(lengthLabel({}), '', 'lengthLabel hides a missing length');
+    eq(lengthLabel(null), '', 'lengthLabel is total for a null runway');
+    eq(lengthLabel('09'), '', 'lengthLabel is total for a non-object runway');
+
     eq(normalizeStatus('Production/Stable'), 'production', 'normalizeStatus maps raw free text');
     eq(normalizeStatus('Alpha'), 'alpha', 'normalizeStatus maps alpha');
     eq(normalizeStatus(''), 'unknown', 'normalizeStatus is total');
+
+    // STATUSES is the documented enum (M4-AIRCRAFT-CATALOGUE 5.1). Keep it
+    // honest: every raw status the fixture throws at it must land inside the
+    // enum, otherwise the UI's status filter silently drops rows.
+    ok(FIXTURE_AIRCRAFT.every(function (a) {
+         return STATUSES.indexOf(normalizeStatus(a.status)) !== -1;
+       }),
+       'normalizeStatus only ever yields a STATUSES member');
+    ok(['', null, undefined, '???', '  '].every(function (v) {
+         return STATUSES.indexOf(normalizeStatus(v)) !== -1;
+       }),
+       'normalizeStatus stays inside STATUSES for junk input');
 
     var cat = normalizeCatalogue({ schema: 1, base: 'https://x/y/',
                                    aircraft: FIXTURE_AIRCRAFT });
     eq(cat.count, 4, 'normalizeCatalogue counts entries');
     eq(normalizeCatalogue([{ id: 'a', name: 'A' }]).count, 1,
        'normalizeCatalogue accepts a bare array');
+    eq(normalizeCatalogue({ aircraft: [{ id: 'p2v', name: 'First' },
+                                       { id: 'p2v', name: 'Second' }] }).count, 1,
+       'normalizeCatalogue keeps one entry per id (selection is id-keyed)');
+    eq(normalizeCatalogue({ aircraft: [{ id: 'p2v', name: 'First' },
+                                       { id: 'p2v', name: 'Second' }] })
+         .aircraft[0].name, 'First',
+       'normalizeCatalogue keeps the FIRST definition of a repeated id');
     eq(thumbUrl({ thumb: 'thumbnails/c172r_thumbnail.jpg' }, cat),
        'thumbnails/c172r_thumbnail.jpg',
        'thumbUrl leaves staged relative paths alone');
@@ -705,7 +805,14 @@
    * init() has already bound linesEl.
    * -------------------------------------------------------------------- */
   function wantsGlcheck() {
-    try { return location.search.includes('glcheck'); } catch (e) { return false; }
+    // Match the exact flag value, as wantsSelftest()/wantsAutofly() do. A bare
+    // substring test made ?glcheck=0 (and any value containing the word) turn
+    // the tracer on, silently inflating console noise.
+    try {
+      return new URLSearchParams(location.search).get('glcheck') === '1';
+    } catch (e) {
+      return false;
+    }
   }
 
   function installGlTracer() {
@@ -775,18 +882,6 @@
   }
 
   /* ---- selection ----------------------------------------------------- */
-
-  function setState(patch) {
-    var s = APP.state;
-    if (Object.prototype.hasOwnProperty.call(patch, 'aircraft')) s.aircraft = str(patch.aircraft);
-    if (Object.prototype.hasOwnProperty.call(patch, 'airport')) s.airport = str(patch.airport).toUpperCase();
-    if (Object.prototype.hasOwnProperty.call(patch, 'runway')) s.runway = str(patch.runway).toUpperCase();
-    if (Object.prototype.hasOwnProperty.call(patch, 'parking')) s.parking = str(patch.parking);
-    if (Object.prototype.hasOwnProperty.call(patch, 'timeofday')) s.timeofday = str(patch.timeofday);
-    syncControls();
-    updateSummary();
-    saveNow();
-  }
 
   function selectAircraft(id) {
     APP.state.aircraft = str(id);

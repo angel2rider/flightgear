@@ -259,6 +259,26 @@ The current gate prints `M4 RENDER PIXELS nonbg=<n> sampled=<n>` and withholds
 `M4 RENDER OK` when `nonbg == 0`. Cross-check a green run by decoding
 `screenshot.png` and confirming the canvas region is not uniformly `(13,18,26)`.
 
+### The launcher selftest gate
+
+The pixel gate says nothing about the launcher's argv contract. `launcher.js`
+carries a pure, DOM-free `runSelftest()` that `?selftest=1` runs and prints as
+`LAUNCHER SELFTEST OK` (or `LAUNCHER SELFTEST FAILED: N failure(s)`), and the
+`M4 parse a real BTG terrain tile -> osg mesh` job now browses that URL as its
+own step, after the render proof, with `SMOKE_MARKER: 'LAUNCHER SELFTEST OK'`
+and a `grep -q` backstop on `m4/selftest/page-log.txt`. Without it a
+`buildArgs`/`filterAircraft`/`sortAircraft` regression would still have shown
+`M4 RENDER OK`, because the render proof only cares about pixels.
+
+Note `capture.mjs` marks success from whatever `SMOKE_MARKER` names; it used to
+hard-code `'M0 OK'`, which made the console fast path dead for every other
+milestone. If a new gate hangs to timeout, check that first.
+
+To run it locally without a browser:
+
+    node -e 'const L=require("./wasm/m4/launcher.js"); const r=L.runSelftest();
+             console.log(r.lines.map(l=>l.text).join("\n")); process.exit(r.ok?0:1);'
+
 ---
 
 ## 10. Ideas that may save you time

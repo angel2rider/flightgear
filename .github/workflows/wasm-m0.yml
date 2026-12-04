@@ -1049,6 +1049,37 @@ jobs:
           done
           node wasm/smoke/capture.mjs
 
+      - name: Run launcher selftest in the browser
+        env:
+          # The launcher's own pure-function suite (?selftest=1) was never
+          # exercised by CI: the M4 render job only ever browsed ?autofly=1.
+          # A regression in buildArgs/filterAircraft/sortAircraft would still
+          # have shown "M4 RENDER OK", because the render proof only cares
+          # about pixels. Run the selftest against the same served tree so it
+          # gates the launcher contract, not just the render loop.
+          SMOKE_URL: http://127.0.0.1:8104/launcher.html?selftest=1
+          SMOKE_OUT: m4/selftest
+          SMOKE_MARKER: 'LAUNCHER SELFTEST OK'
+          SMOKE_WAIT_MS: '60000'
+          SMOKE_SETTLE_MS: '500'
+        run: |
+          set -euo pipefail
+          # serve.py from the M4 step is still listening on 8104; if it is not
+          # (step ordering change), start it again.
+          if ! curl -sf http://127.0.0.1:8104/launcher.html >/dev/null; then
+            python3 wasm/serve.py 8104 m4 > m4-selftest-http.log 2>&1 &
+            for i in $(seq 1 30); do
+              curl -sf http://127.0.0.1:8104/launcher.html >/dev/null && break
+              sleep 1
+            done
+          fi
+          mkdir -p m4/selftest
+          node wasm/smoke/capture.mjs
+          # The marker alone only proves the suite started; capture.mjs would
+          # fail on 'LAUNCHER SELFTEST FAILED', which runSelftestInPage prints
+          # instead of the OK marker when any assertion fails.
+          grep -q 'LAUNCHER SELFTEST OK' m4/selftest/page-log.txt
+
       - name: Upload M4 evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -1068,4 +1099,9 @@ jobs:
             m4/page-log.txt
             m4/result.json
             m4-http.log
+            m4/selftest/page-log.txt
+            m4/selftest/result.json
+            m4/selftest/console.log
+            m4/selftest/screenshot.png
+            m4-selftest-http.log
           retention-days: 7

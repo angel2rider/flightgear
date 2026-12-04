@@ -213,15 +213,12 @@ def parse_apt(text, limit=0):
             })
             stats["helipads"] += 1
 
-    # Airport position: the loader accumulates runway threshold coordinates and
-    # divides by rwy_count. Reproduce that so the map pin sits on the field.
-    for a in airports:
-        if a["runways"]:
-            # Only v810/v850 thresholds were retained implicitly; recompute from
-            # stored runways is not possible, so fall back to the first runway
-            # position when the header carried none. Header rows do not carry
-            # coordinates, so this stays 0,0 unless a runway supplied it.
-            pass
+    # Airport positions are NOT computed here: this pass only builds the
+    # entries. `_fill_positions` below does the rwy_lat_accum/rwy_count mean
+    # over the threshold rows in a second sweep, mirroring APTLoader. (A dead
+    # `for a in airports: if a["runways"]: pass` loop used to sit here; it
+    # computed nothing and only misled readers into thinking positions were
+    # already filled in.)
     return airports, stats
 
 
@@ -244,7 +241,16 @@ def _fill_positions(airports, text):
         except ValueError:
             continue
         if code in (1, 16, 17) and len(tokens) >= 6:
-            current = tokens[4].upper()
+            ident = tokens[4].upper()
+            if ident in acc:
+                # Mirror parse_apt's first-wins rule: a repeated header is
+                # dropped wholesale, so the runways that follow it must not be
+                # added to the surviving airport's accumulator. Previously this
+                # reset acc[ident] to zero, which made the *first* airport
+                # inherit the *duplicate's* position.
+                current = None
+                continue
+            current = ident
             acc[current] = [0.0, 0.0, 0]
         elif current is None:
             continue
@@ -319,9 +325,17 @@ def main(argv=None):
              stats["duplicates"], stats["skipped"]))
     print("gen-airports: wrote %s (%d B, %d B gzip)" % (args.out, size, gz))
     if len(airports) < 100:
-        print("gen-airports: WARNING only %d airports parsed (expect ~34074)"
-              % len(airports), file=sys.stderr)
-        return 1
+        # --limit is a documented smoke-test flag, so a deliberately truncated
+        # run must not be reported as a failure. Only an unbounded run that
+        # still yields implausibly few airports is a real regression.
+        msg = ("gen-airports: only %d airports parsed (expect ~34074)"
+               % len(airports))
+        if args.limit:
+            print(msg + " -- expected under --limit=%d" % args.limit,
+                  file=sys.stderr)
+        else:
+            print(msg, file=sys.stderr)
+            return 1
     return 0
 
 
