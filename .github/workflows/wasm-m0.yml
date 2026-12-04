@@ -960,11 +960,44 @@ jobs:
           name: wasm-deps
           path: deps-install
 
+      - name: Generator selftests (offline, deterministic)
+        run: |
+          set -euo pipefail
+          # These use built-in fixtures only: no network, no catalogue. A parser
+          # regression must fail here, before the slow full passes below.
+          python3 wasm/tools/gen-catalogue.py --selftest
+          python3 wasm/tools/gen-airports.py --selftest
+
+      - name: Generate catalogue + airports JSON (FGAddon / apt.dat)
+        run: |
+          set -euo pipefail
+          mkdir -p m4/thumbnails
+          # Best effort on purpose. The M4 deliverable is the render proof, and
+          # the launcher degrades to free-text entry when no catalogue is
+          # staged, so an FGAddon/apt.dat outage must not fail the job. The
+          # offline selftests above are the ones that gate parser correctness.
+          python3 wasm/tools/gen-catalogue.py \
+            --out m4/catalogue.json --thumbs-dir m4/thumbnails \
+            || echo "::warning::catalogue generation failed; launcher will run without it"
+          python3 wasm/tools/gen-airports.py --out m4/airports.json \
+            || echo "::warning::airports generation failed; launcher will run without it"
+          ls -la m4/catalogue.json m4/airports.json 2>/dev/null || true
+          ls m4/thumbnails 2>/dev/null | wc -l
+
       - name: Build M4 harness
         run: |
           set -euo pipefail
+          # The launcher is the shipping entry point; index.html stays as the
+          # bare renderer the M4 probe boots into. Both are staged so the
+          # launcher can lazily append terrain.js from the same origin.
           cp wasm/m4/index.html m4/index.html
-          python3 -c "import json,os; fs=sorted(os.listdir('m4/assets')); json.dump({'files':fs}, open('m4/assets.json','w')); print(fs)"
+          cp wasm/m4/launcher.html m4/launcher.html
+          cp wasm/m4/launcher.js m4/launcher.js
+          # assets.json describes only files under m4/assets/ (the wasm module
+          # preloads them into /assets). catalogue.json and airports.json live
+          # at m4/ root and are fetched directly by the launcher, so they are
+          # deliberately NOT listed here.
+          python3 -c "import json,os; fs=sorted(f for f in os.listdir('m4/assets') if os.path.isfile(os.path.join('m4/assets',f))); json.dump({'files':fs}, open('m4/assets.json','w')); print(fs)"
           emcc -c -pthread wasm/shim/getrandom.c -o shim-getrandom.o
           emcc -c -pthread wasm/shim/pthread_setname_np.c -o shim-pthread.o
           em++ wasm/m4/terrain.cxx \
@@ -995,16 +1028,23 @@ jobs:
 
       - name: Run M4 in the browser
         env:
-          SMOKE_URL: http://127.0.0.1:8104/index.html?glcheck=1
+          # Drive the real launcher page, not the M4 stub: this is the page
+          # that ships. ?autofly=1 boots without a click (CI has no mouse) and
+          # ?glcheck=1 keeps the WebGL error tracer on. The marker must be the
+          # post-frame one: terrain.cxx prints "M4 OK" BEFORE
+          # emscripten_set_main_loop(), so "M4 OK" alone would pass even if no
+          # pixel was ever drawn. "M4 RENDER OK" is only printed from tick()
+          # after the first real frame() call.
+          SMOKE_URL: http://127.0.0.1:8104/launcher.html?glcheck=1&autofly=1&aircraft=c172r&airport=EGKL&runway=09&timeofday=noon
           SMOKE_OUT: m4
-          SMOKE_MARKER: 'M4 OK'
-          SMOKE_WAIT_MS: '60000'
+          SMOKE_MARKER: 'M4 RENDER OK'
+          SMOKE_WAIT_MS: '90000'
           SMOKE_SETTLE_MS: '2500'
         run: |
           set -euo pipefail
           python3 wasm/serve.py 8104 m4 > m4-http.log 2>&1 &
           for i in $(seq 1 30); do
-            curl -sf http://127.0.0.1:8104/index.html >/dev/null && break
+            curl -sf http://127.0.0.1:8104/launcher.html >/dev/null && break
             sleep 1
           done
           node wasm/smoke/capture.mjs
@@ -1016,6 +1056,10 @@ jobs:
           name: m4-terrain
           path: |
             m4/index.html
+            m4/launcher.html
+            m4/launcher.js
+            m4/catalogue.json
+            m4/airports.json
             m4/assets.json
             m4/terrain.js
             m4/terrain.wasm

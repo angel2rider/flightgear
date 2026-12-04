@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlightGear M4 — launcher</title>
+<style>
+  :root { --bg:#0e1116; --panel:#151a21; --line:#26303c; --ink:#e6edf3; --dim:#9aa7b4;
+          --green:#3fb950; --red:#f0575f; --blue:#4c9eff; --amber:#d29922;
+          --mono:ui-monospace,Menlo,monospace; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  .bar { display:flex; align-items:center; gap:12px; padding:10px 16px;
+         border-bottom:1px solid var(--line); background:var(--panel); }
+  .bar b { font:700 12px/1 var(--mono); letter-spacing:.14em; text-transform:uppercase; color:var(--blue); }
+  .bar span { color:var(--dim); font-size:12px }
+  #status { margin-left:auto; font:600 11px/1 var(--mono); letter-spacing:.1em;
+            text-transform:uppercase; color:var(--dim); }
+  #status.ok { color:var(--green) } #status.bad { color:var(--red) } #status.warn { color:var(--amber) }
+
+  #wrap { display:flex; height:calc(100vh - 41px) }
+  #main { flex:1; display:flex; flex-direction:column; min-width:0 }
+  #tabs { display:flex; gap:2px; padding:8px 16px 0; border-bottom:1px solid var(--line);
+          background:var(--panel) }
+  [role="tab"] { font:600 11px/1 var(--mono); letter-spacing:.12em; text-transform:uppercase;
+                 color:var(--dim); background:none; border:0; border-bottom:2px solid transparent;
+                 padding:9px 12px; cursor:pointer; }
+  [role="tab"][aria-selected="true"] { color:var(--ink); border-bottom-color:var(--blue) }
+  [role="tab"]:focus-visible { outline:2px solid var(--blue); outline-offset:-2px; border-radius:3px 3px 0 0 }
+
+  [role="tabpanel"] { flex:1; overflow:auto; padding:14px 16px; min-height:0 }
+
+  .controls { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:12px }
+  .controls label { color:var(--dim); font-size:12px }
+  input[type="search"], input[type="text"], select {
+    background:#0b0f14; color:var(--ink); border:1px solid var(--line); border-radius:4px;
+    padding:7px 9px; font:13px/1.2 inherit; min-width:0 }
+  input[type="search"]:focus, input[type="text"]:focus, select:focus,
+  button:focus-visible { outline:2px solid var(--blue); outline-offset:1px }
+  #ac-search { flex:1 1 260px; max-width:360px }
+  .count { color:var(--dim); font:11px/1 var(--mono); margin-left:auto }
+
+  #ac-grid { display:grid; grid-template-columns:repeat(auto-fill,172px); gap:10px }
+  /* The outline is a box-shadow, not a border, so it costs no layout width:
+     the thumbnail cell stays a full 172px and the 171px image is never
+     clipped or resampled (M4-AIRCRAFT-CATALOGUE 5.1/5.3). */
+  .ac-card { width:172px; padding:0 0 6px; background:var(--panel);
+             box-shadow:0 0 0 1px var(--line); border-radius:5px; overflow:hidden;
+             cursor:pointer; position:relative }
+  .ac-card:hover { box-shadow:0 0 0 1px #3d4b5c }
+  .ac-card[aria-selected="true"] { box-shadow:0 0 0 1px var(--blue), 0 0 0 2px #16324f }
+  .ac-card:focus-visible { outline:2px solid var(--blue); outline-offset:2px }
+  .ac-card .thumb { position:relative; width:172px; height:128px; background:#0b0f14;
+                    display:flex; align-items:center; justify-content:center;
+                    box-shadow:0 1px 0 var(--line); overflow:hidden }
+  .ac-card .thumb img { width:171px; height:128px; object-fit:cover; display:block }
+  .ac-card .thumb .ph { display:none; color:#4a5766; font:10px/1 var(--mono);
+                        letter-spacing:.1em; text-transform:uppercase }
+  .ac-card .thumb.missing .ph { display:block }
+  .ac-card .meta { padding:5px 7px 2px; display:flex; flex-direction:column; gap:1px;
+                   min-height:36px }
+  .ac-card .nm { font-size:12px; line-height:1.25; white-space:nowrap; overflow:hidden;
+                 text-overflow:ellipsis }
+  .ac-card .id { font:10px/1.3 var(--mono); color:var(--dim); white-space:nowrap;
+                 overflow:hidden; text-overflow:ellipsis }
+  .ac-card .foot { display:flex; align-items:center; gap:6px; padding:0 7px; min-height:16px }
+  .ac-card .sz { font:10px/1 var(--mono); color:var(--dim); margin-left:auto }
+  .ac-card .minfg { padding:2px 7px 0; font:9.5px/1.3 var(--mono); color:var(--amber);
+                    white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .ac-card .variants { padding:0 7px; font:9.5px/1.3 var(--mono); color:var(--dim) }
+
+  .badge { font:600 9px/1 var(--mono); letter-spacing:.08em; text-transform:uppercase;
+           padding:2px 5px; border-radius:3px; border:1px solid var(--line); color:var(--dim) }
+  .badge.production { color:var(--green); border-color:#2b5c34 }
+  .badge.beta { color:var(--blue); border-color:#294a72 }
+  .badge.alpha { color:var(--amber); border-color:#5c4a1e }
+  .badge.development { color:#c08cff; border-color:#4b3a63 }
+  .badge.unknown { color:var(--dim) }
+
+  #ap-list { display:flex; flex-direction:column; gap:2px; max-width:720px }
+  .ap-row { display:flex; align-items:center; gap:10px; padding:6px 9px;
+            border:1px solid transparent; border-radius:4px; cursor:pointer }
+  .ap-row:hover { background:var(--panel); border-color:var(--line) }
+  .ap-row[aria-selected="true"] { background:var(--panel); border-color:var(--blue) }
+  .ap-row:focus-visible { outline:2px solid var(--blue); outline-offset:1px }
+  .ap-row .icao { font:600 12px/1 var(--mono); letter-spacing:.08em; min-width:52px }
+  .ap-row .apname { display:flex; flex-direction:column; min-width:0; flex:1 }
+  .ap-row .apname .n { font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .ap-row .apname .c { font:10px/1.3 var(--mono); color:var(--dim) }
+  .ap-row .rwycount { font:10px/1 var(--mono); color:var(--dim) }
+
+  .notice { border:1px solid #5c4a1e; background:#1c1810; color:#e3c878;
+            border-radius:4px; padding:9px 11px; font-size:12.5px; margin-bottom:12px }
+  .hint { color:var(--dim); font-size:12px; margin:0 0 10px }
+  .fields { display:grid; grid-template-columns:max-content minmax(0,260px); gap:7px 10px;
+            align-items:center; max-width:520px }
+  .fields label { color:var(--dim); font-size:12px }
+  .fields input, .fields select { width:100% }
+
+  #flight-bar { display:flex; align-items:center; gap:12px; padding:9px 16px;
+                border-top:1px solid var(--line); background:var(--panel) }
+  #flight-summary { color:var(--dim); font:12px/1.4 var(--mono); min-width:0;
+                    overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  #argv-preview { color:#8fc7ff; font:11px/1.4 var(--mono); white-space:pre-wrap;
+                  word-break:break-word; max-height:56px; overflow:auto; flex:1 }
+  #argv-preview.bad { color:var(--red) }
+  #runway-warning { color:var(--amber); font:11px/1.3 var(--mono); max-width:280px }
+  button.act { font:600 11px/1 var(--mono); letter-spacing:.1em; text-transform:uppercase;
+               background:#1d2836; color:var(--ink); border:1px solid var(--line);
+               border-radius:4px; padding:9px 12px; cursor:pointer }
+  button.act:hover { border-color:#3d4b5c }
+  button.act:disabled { opacity:.45; cursor:not-allowed }
+  #fly { background:var(--blue); border-color:var(--blue); color:#05121f }
+  #fly:disabled { background:#1d2836; color:var(--dim) }
+
+  #log { width:380px; border-left:1px solid var(--line); background:var(--panel);
+         overflow:auto; padding:12px 14px; font:11.5px/1.55 var(--mono); color:#b9c7d5; }
+  #log h3 { margin:0 0 8px; font-size:10.5px; letter-spacing:.12em; text-transform:uppercase;
+            color:var(--dim); font-weight:600 }
+  #log .l { white-space:pre-wrap; word-break:break-word; padding:1px 0 }
+  #log .err { color:#ff9ba1 } #log .ok { color:#8ce39a } #log .asset { color:#8fc7ff }
+
+  #stage { flex:1; display:flex; min-height:0 }
+  #stage[hidden] { display:none }
+  #canvas-wrap { flex:1; display:flex; align-items:center; justify-content:center; background:#000 }
+  canvas { display:block; max-width:100%; max-height:100% }
+  canvas:focus-visible { outline:2px solid var(--blue) }
+
+  #boot-overlay { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center;
+                  justify-content:center; gap:14px; background:var(--bg); z-index:10 }
+  #boot-overlay[hidden] { display:none }
+  #bootlabel { font:600 11px/1 var(--mono); letter-spacing:.16em; text-transform:uppercase;
+               color:var(--dim) }
+  #bar { width:300px; height:4px; background:#202934; border-radius:99px; overflow:hidden }
+  #bar i { display:block; height:100%; width:0%; background:var(--blue); border-radius:99px;
+           transition:width .25s }
+  #pct { font:600 11px/1 var(--mono); color:var(--dim) }
+
+  @media (max-width:900px) { #log { display:none } }
+</style>
+</head>
+<body>
+<div class="bar">
+  <b>FlightGear &middot; M4</b>
+  <span>launcher &middot; choose aircraft and location, then Fly</span>
+  <span id="status" role="status" aria-live="polite">starting</span>
+</div>
+
+<div id="wrap">
+  <div id="main">
+    <div id="setup">
+      <div id="tabs" role="tablist" aria-label="Launcher sections">
+        <button role="tab" data-tab="aircraft" id="tab-aircraft"
+                aria-controls="pane-aircraft" aria-selected="true" tabindex="0">Aircraft</button>
+        <button role="tab" data-tab="airport" id="tab-airport"
+                aria-controls="pane-airport" aria-selected="false" tabindex="-1">Location</button>
+        <button role="tab" data-tab="options" id="tab-options"
+                aria-controls="pane-options" aria-selected="false" tabindex="-1">Environment</button>
+      </div>
+
+      <div role="tabpanel" id="pane-aircraft" aria-labelledby="tab-aircraft" tabindex="0">
+        <div class="notice" id="catalogue-notice" role="status" hidden></div>
+        <div class="controls">
+          <label for="ac-search">Search</label>
+          <input type="search" id="ac-search" placeholder="name, id or status (e.g. cessna, c172r, production)"
+                 autocomplete="off" aria-label="Filter aircraft by name, id or status">
+          <label for="ac-sort">Sort</label>
+          <select id="ac-sort" aria-label="Sort aircraft">
+            <option value="name" selected>Name</option>
+            <option value="id">Id</option>
+            <option value="status">Status</option>
+            <option value="size">Size</option>
+          </select>
+          <span class="count" id="ac-count">0 aircraft</span>
+        </div>
+        <p class="hint" id="manual-note" hidden>
+          No catalogue is staged, so the grid is empty. Type the aircraft id (the directory
+          name under <code>Aircraft/</code>, e.g. <code>c172r</code>) in the box below; it
+          becomes <code>--aircraft=&lt;id&gt;</code>.
+        </p>
+        <div id="ac-grid" role="listbox" aria-label="Installed aircraft" aria-describedby="ac-count"></div>
+      </div>
+
+      <div role="tabpanel" id="pane-airport" aria-labelledby="tab-airport" tabindex="0" hidden>
+        <div class="controls">
+          <label for="ap-search">Search</label>
+          <input type="search" id="ap-search" placeholder="ICAO, airport name or city (e.g. EGKL, heathrow, london)"
+                 autocomplete="off" aria-label="Filter airports by ICAO code, name or city">
+          <span class="count" id="ap-count">no airport catalogue</span>
+        </div>
+        <p class="hint" id="ap-empty" role="status" hidden></p>
+        <div id="ap-list" role="listbox" aria-label="Airports" aria-describedby="ap-count"></div>
+      </div>
+
+      <div role="tabpanel" id="pane-options" aria-labelledby="tab-options" tabindex="0" hidden>
+        <p class="hint">
+          Everything here becomes a command-line option handled by
+          <code>src/Main/options.cxx</code>. Blank fields are omitted so the simulator keeps
+          its own default.
+        </p>
+        <div class="fields">
+          <label for="ac-input">Aircraft</label>
+          <input type="text" id="ac-input" placeholder="c172r" autocomplete="off"
+                 spellcheck="false" aria-label="Aircraft id" list="ac-id-list">
+          <datalist id="ac-id-list"></datalist>
+
+          <label for="airport-input">Airport (ICAO)</label>
+          <input type="text" id="airport-input" placeholder="EGKL" autocomplete="off"
+                 spellcheck="false" aria-label="Airport ICAO code">
+
+          <label for="runway-input">Runway</label>
+          <input type="text" id="runway-input" placeholder="(active runway)" autocomplete="off"
+                 spellcheck="false" aria-label="Runway identifier" list="runway-list">
+          <datalist id="runway-list"></datalist>
+
+          <label for="parking-input">Parking</label>
+          <input type="text" id="parking-input" placeholder="(none)" autocomplete="off"
+                 spellcheck="false" aria-label="Parking position" list="parking-list">
+          <datalist id="parking-list"></datalist>
+
+          <label for="timeofday">Time of day</label>
+          <select id="timeofday" aria-label="Time of day"></select>
+        </div>
+        <p class="hint" id="airport-detail" aria-live="polite"></p>
+      </div>
+    </div>
+
+    <div id="stage" hidden>
+      <div id="canvas-wrap">
+        <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"
+                aria-label="FlightGear viewport"></canvas>
+      </div>
+    </div>
+
+    <div id="flight-bar">
+      <span id="flight-summary">no selection</span>
+      <code id="argv-preview" aria-live="polite" aria-label="Command-line options that will be passed"></code>
+      <span id="runway-warning" hidden>
+        no runway chosen &mdash; the sim will spend up to ~6&nbsp;s picking the active runway
+      </span>
+      <button class="act" id="copy-argv" type="button" aria-label="Copy options to clipboard">Copy</button>
+      <button class="act" id="fly" type="button">Fly</button>
+    </div>
+  </div>
+
+  <div id="log">
+    <h3>Launcher log</h3>
+    <div id="lines" role="log" aria-live="polite" aria-relevant="additions"></div>
+  </div>
+</div>
+
+<div id="boot-overlay" hidden>
+  <div id="bootlabel">fetching wasm module</div>
+  <div id="bar"><i></i></div>
+  <div id="pct"></div>
+</div>
+
+<!-- launcher.js is a CLASSIC script (see its header): it also appends
+     terrain.js, which defines the global FGModule factory. -->
+<script src="launcher.js"></script>
+</body>
+</html>
