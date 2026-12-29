@@ -1049,7 +1049,7 @@ jobs:
             -Iosg-install/include -Isg-install/include -Isimgear-src \
             -o m4/terrain.js \
             -Losg-install/lib -Losg-install/lib/osgPlugins-3.6.5 -Lsg-install/lib \
-            -lSimGearScene -lSimGearCore \
+            -lSimGearScene -lSimGearCore -lFGExpat \
             -losgViewer -losgDB -losgGA -losgUtil -losgText -losgTerrain -losgSim -losgParticle -losg -lOpenThreads \
             -losgdb_osg -losgdb_rgb -losgdb_png -losgdb_serializers_osg \
             deps-install/lib/liblzma.a deps-install/lib/libcares.a deps-install/lib/libcurl.a \
