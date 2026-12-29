@@ -19,6 +19,17 @@ const MARKER = process.env.SMOKE_MARKER || 'M0 OK';
 const transcript = [];
 let sawRenderLoop = false;
 
+// Guard page calls: if the wasm main thread is stuck in a loop, page.evaluate
+// never settles. Report the stall instead of hanging the job until timeout.
+function withTimeout(promise, ms, label) {
+    return Promise.race([
+        promise,
+        new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`${label} timed out after ${ms} ms`)), ms),
+        ),
+    ]);
+}
+
 const browser = await chromium.launch({
     args: [
         '--use-gl=angle',
@@ -59,21 +70,29 @@ try {
 //
 // Module.print is wired to the page's log panel, not to console, so the
 // success marker has to be read out of the DOM as well.
+let stallReported = false;
 async function pollForRenderLoop() {
     try {
-        const domText = await page.evaluate(
-            () => document.getElementById('lines')?.textContent ?? '',
+        const domText = await withTimeout(
+            page.evaluate(() => document.getElementById('lines')?.textContent ?? ''),
+            5000,
+            'page.evaluate',
         );
         if (domText.includes(MARKER)) {
             sawRenderLoop = true;
             transcript.push(`[dom] found marker "${MARKER}" in the page log`);
         }
     } catch (e) {
-        // Page may be navigating; retry on the next tick.
+        if (!stallReported) {
+            stallReported = true;
+            transcript.push(`[stall] ${e && e.message ? e.message : e} (page main thread busy or navigating)`);
+            // Do not keep polling a blocked page for the whole budget.
+            if (String(e).includes('timed out')) deadline = Math.min(deadline, Date.now());
+        }
     }
 }
 
-const deadline = Date.now() + WAIT_MS;
+let deadline = Date.now() + WAIT_MS;
 while (Date.now() < deadline && !sawRenderLoop) {
     await pollForRenderLoop();
     if (sawRenderLoop) break;
@@ -89,21 +108,28 @@ if (sawRenderLoop) {
 // Capture the page's own log panel verbatim: Module.print goes there rather
 // than to console, so this is the real evidence of what the wasm module did.
 try {
-    const panelText = await page.evaluate(
-        () => document.getElementById('lines')?.textContent ?? '',
+    const panelText = await withTimeout(
+        page.evaluate(() => document.getElementById('lines')?.textContent ?? ''),
+        5000,
+        'page-log read',
     );
     writeFileSync(`${OUT}/page-log.txt`, panelText.trim() + '\n');
     transcript.push(`[page-log] ${panelText.trim().split('\n').length} line(s) captured`);
 } catch (e) {
+    writeFileSync(`${OUT}/page-log.txt`, `(unavailable: ${e})\n`);
     transcript.push(`[page-log] unavailable: ${e}`);
 }
 
-await page.screenshot({ path: `${OUT}/screenshot.png`, fullPage: false });
+try {
+    await withTimeout(page.screenshot({ path: `${OUT}/screenshot.png`, fullPage: false }), 20000, 'screenshot');
+} catch (e) {
+    transcript.push(`[screenshot] ${e}`);
+}
 
 // Pull the GL strings straight from the page as independent evidence.
 let glInfo = null;
 try {
-    glInfo = await page.evaluate(() => {
+    glInfo = await withTimeout(page.evaluate(() => {
         const probe = document.createElement('canvas').getContext('webgl2');
         if (!probe) return { webgl2: false };
         const dbg = probe.getExtension('WEBGL_debug_renderer_info');
@@ -113,7 +139,7 @@ try {
             vendor: dbg ? probe.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : probe.getParameter(probe.VENDOR),
             renderer: dbg ? probe.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : probe.getParameter(probe.RENDERER),
         };
-    });
+    }), 5000, 'glprobe');
 } catch (e) {
     transcript.push(`[glprobe] ${e}`);
 }

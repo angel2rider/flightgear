@@ -1075,6 +1075,7 @@ jobs:
           npx playwright install --with-deps chromium
 
       - name: Run M4 in the browser
+        timeout-minutes: 8
         env:
           SMOKE_URL: http://127.0.0.1:8104/index.html?glcheck=1
           SMOKE_OUT: m4
@@ -1088,7 +1089,20 @@ jobs:
             curl -sf http://127.0.0.1:8104/index.html >/dev/null && break
             sleep 1
           done
-          node wasm/smoke/capture.mjs
+          timeout 360s node wasm/smoke/capture.mjs
+
+      # Job logs need authentication. Surface the page log and console
+      # transcript as annotations when the browser run fails.
+      - name: Report M4 runtime errors
+        if: failure()
+        run: |
+          for f in m4/page-log.txt m4/console.log m4-http.log; do
+            [ -f "$f" ] || continue
+            echo "::warning::---- $f (tail) ----"
+            tail -12 "$f" | while IFS= read -r line; do
+              printf '::error::%s\n' "${line:0:900}"
+            done
+          done
 
       - name: Upload M4 evidence
         if: always()

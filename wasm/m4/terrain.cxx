@@ -218,10 +218,15 @@ int main()
     features->setVPBActive(false);
 
     // In a wasm build there is no dynamic plugin loading: register SimGear's
-    // scenery readers explicitly, as M3 does for AC3D.
+    // scenery readers explicitly, as M3 does for AC3D. Order matters: osgDB
+    // tries every registered reader for each file, and ReaderWriterSTG happily
+    // accepts the absolute .btg path the STG hands it (it treats any path with
+    // a directory as an STG text file). Register the BTG reader first so the
+    // .btg is decoded before STG ever sees it; for .stg, BTG rejects the file
+    // quickly with a bad-magic error and STG loads it.
+    osgDB::Registry::instance()->addReaderWriter(new SGReaderWriterBTG());
     osgDB::Registry::instance()->addReaderWriter(
         new simgear::ReaderWriterSTG());
-    osgDB::Registry::instance()->addReaderWriter(new SGReaderWriterBTG());
 
     // FlightGear's tile manager starts from the view position and asks
     // SimGear's SGBucket which 1/8 x 1/8 degree tile that is. We do the same
