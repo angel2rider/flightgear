@@ -645,7 +645,17 @@ jobs:
           name: wasm-deps
           path: deps-install
 
+      # SimGearScene takes ~12 minutes to build. Key the cache on the patch
+      # contents so any change to the browser-port patch forces a rebuild.
+      - name: Cache SimGear scene install
+        id: sg-cache
+        uses: actions/cache@v4
+        with:
+          path: sg-scene-install
+          key: sg-scene-wasm-emsdk${{ env.EMSDK_VERSION }}-${{ hashFiles('wasm/patches/simgear-browser-port.patch') }}-deps-v4
+
       - name: Configure SimGear scene (no canvas, no pango)
+        if: steps.sg-cache.outputs.cache-hit != 'true'
         run: |
           set -o pipefail
           git clone --depth 1 --branch next https://gitlab.com/flightgear/simgear.git simgear-src
@@ -684,6 +694,7 @@ jobs:
             2>&1 | tee ../sg-scene-configure.log
 
       - name: Build SimGear scene
+        if: steps.sg-cache.outputs.cache-hit != 'true'
         run: |
           set -o pipefail
           cd sg-scene
@@ -694,7 +705,20 @@ jobs:
           ninja SimGearCore SimGearScene FGExpat 2>&1 | tee -a ../sg-scene-build.log
           find . -name 'libSimGear*.a' -printf '%p %s\n'
 
+      # Job logs need authentication. Surface the first build errors as check
+      # annotations, which are readable from the public API.
+      - name: Report scene build errors
+        if: failure()
+        run: |
+          for f in sg-scene-configure.log sg-scene-build.log; do
+            [ -f "$f" ] || continue
+            grep -E 'error:|undefined symbol|FAILED|CMake Error' "$f" | head -10 | while IFS= read -r line; do
+              printf '::error::%s\n' "${line:0:900}"
+            done
+          done
+
       - name: Install SimGear scene
+        if: steps.sg-cache.outputs.cache-hit != 'true'
         run: |
           set -o pipefail
           cd sg-scene
@@ -1011,6 +1035,7 @@ jobs:
           set -o pipefail
           emcc -c -pthread wasm/shim/getrandom.c -o shim-getrandom.o
           emcc -c -pthread wasm/shim/pthread_setname_np.c -o shim-pthread.o
+          emcc -c -pthread wasm/shim/shivavg_warp.c -o shim-vgu.o
           em++ wasm/m4/terrain.cxx \
             ${PORT_FLAGS} \
             -pthread \
@@ -1028,7 +1053,7 @@ jobs:
             -losgViewer -losgDB -losgGA -losgUtil -losgText -losgTerrain -losgSim -losgParticle -losg -lOpenThreads \
             -losgdb_osg -losgdb_rgb -losgdb_png -losgdb_serializers_osg \
             deps-install/lib/liblzma.a deps-install/lib/libcares.a deps-install/lib/libcurl.a \
-            shim-getrandom.o shim-pthread.o 2>&1 | tee m4-build.log
+            shim-getrandom.o shim-pthread.o shim-vgu.o 2>&1 | tee m4-build.log
           ls -la m4
 
       # Job logs are not public; annotations are. Surface the first build
