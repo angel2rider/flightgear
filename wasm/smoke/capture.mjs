@@ -75,7 +75,7 @@ async function pollForRenderLoop() {
     try {
         const domText = await withTimeout(
             page.evaluate(() => document.getElementById('lines')?.textContent ?? ''),
-            5000,
+            12000,
             'page.evaluate',
         );
         if (domText.includes(MARKER)) {
@@ -110,7 +110,7 @@ if (sawRenderLoop) {
 try {
     const panelText = await withTimeout(
         page.evaluate(() => document.getElementById('lines')?.textContent ?? ''),
-        5000,
+        12000,
         'page-log read',
     );
     writeFileSync(`${OUT}/page-log.txt`, panelText.trim() + '\n');

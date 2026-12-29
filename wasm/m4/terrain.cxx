@@ -291,7 +291,7 @@ void phaseShadeTile()
     g_phase = 3;
 }
 
-void phaseStartViewer()
+void phaseSceneGraph()
 {
     g_root = new osg::Group;
     g_root->addChild(g_tile.get());
@@ -300,12 +300,28 @@ void phaseStartViewer()
     prog->addShader(new osg::Shader(osg::Shader::VERTEX, kVertexShader));
     prog->addShader(new osg::Shader(osg::Shader::FRAGMENT, kFragmentShader));
     g_root->getOrCreateStateSet()->setAttributeAndModes(prog, osg::StateAttribute::ON);
+    std::printf("M4 scene graph ready\n");
+    g_phase = 4;
+}
 
+void phaseViewerScene()
+{
     g_viewer = new osgViewer::Viewer;
     g_viewer->setThreadingModel(osgViewer::ViewerBase::SingleThreaded);
     g_viewer->setSceneData(g_root);
-    g_viewer->setUpViewerAsEmbeddedInWindow(0, 0, 960, 600);
+    std::printf("M4 viewer scene set\n");
+    g_phase = 5;
+}
 
+void phaseViewerWindow()
+{
+    g_viewer->setUpViewerAsEmbeddedInWindow(0, 0, 960, 600);
+    std::printf("M4 viewer window ready\n");
+    g_phase = 6;
+}
+
+void phaseViewerCamera()
+{
     g_manip = new osgGA::TrackballManipulator;
     g_manip->setHomePosition(g_eye, g_centre, g_up);
     g_viewer->setCameraManipulator(g_manip);
@@ -315,7 +331,8 @@ void phaseStartViewer()
     camera->setProjectionMatrixAsPerspective(45.0, 960.0 / 600.0, 20.0, 400000.0);
     camera->setClearColor(osg::Vec4(0.05f, 0.07f, 0.10f, 1.0f));
     g_viewer->home();
-    g_phase = 4;
+    std::printf("M4 viewer ready\n");
+    g_phase = 7;
 }
 
 void tick()
@@ -324,7 +341,10 @@ void tick()
     case 0: phaseBoot(); return;
     case 1: phaseLoadStg(); return;
     case 2: phaseShadeTile(); return;
-    case 3: phaseStartViewer(); return;
+    case 3: phaseSceneGraph(); return;
+    case 4: phaseViewerScene(); return;
+    case 5: phaseViewerWindow(); return;
+    case 6: phaseViewerCamera(); return;
     case 99: return;
     default: break;
     }
@@ -347,6 +367,8 @@ void tick()
         }
     }
 
+    if (g_frame == 0)
+        std::printf("M4 first frame begin\n");
     g_viewer->frame();
 
     if (g_frame == 0) {
