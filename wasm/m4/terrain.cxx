@@ -18,6 +18,10 @@
 // yet, so the mesh is shaded here from its own positions and normals: terrain
 // height tint plus a sun-facing light dot product. The geometry itself is
 // entirely SimGear's.
+//
+// Loading runs in stages of the render loop (one stage per tick), not inside
+// main(). That keeps the browser responsive between stages so the page log
+// shows how far it got, even if one stage (for example a reader) stalls.
 
 #include <emscripten.h>
 #include <SDL2/SDL.h>
@@ -49,6 +53,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <exception>
+#include <memory>
 #include <string>
 
 namespace {
@@ -163,10 +169,166 @@ struct TerrainVisitor : public osg::NodeVisitor {
 };
 
 osgViewer::Viewer* g_viewer = nullptr;
+int g_phase = 0;
 int g_frame = 0;
+
+const SGGeod kViewPos = SGGeod::fromDeg(11.05, 47.07); // Alps, south of Innsbruck
+std::unique_ptr<SGBucket> g_bucket;
+osg::ref_ptr<osg::Node> g_tile;
+osg::ref_ptr<osg::Group> g_root;
+osg::ref_ptr<osgGA::TrackballManipulator> g_manip;
+osg::Vec3 g_eye;
+osg::Vec3 g_centre;
+osg::Vec3 g_up;
+
+void fail(const char* what)
+{
+    std::printf("M4 FAIL: %s\n", what);
+    g_phase = 99;
+}
+
+void phaseBoot()
+{
+    const char* glVersion =
+        reinterpret_cast<const char*>(glGetString(GL_VERSION));
+    std::printf("M4 GL_VERSION: %s\n", glVersion ? glVersion : "(null)");
+
+    SGSceneFeatures* features = SGSceneFeatures::instance();
+    features->setTextureCacheActive(false);
+    features->setTextureCacheCompressionActive(false);
+    features->setVPBActive(false);
+
+    g_bucket.reset(new SGBucket(kViewPos));
+    std::printf("M4 position: lat %.3f, lon %.3f\n",
+                kViewPos.getLatitudeDeg(), kViewPos.getLongitudeDeg());
+    std::printf("M4 bucket: index %s, path %s\n",
+                g_bucket->gen_index_str().c_str(),
+                g_bucket->gen_base_path().c_str());
+    g_phase = 1;
+}
+
+void phaseLoadStg()
+{
+    std::printf("M4 loading %s.stg\n", g_bucket->gen_index_str().c_str());
+
+    osg::ref_ptr<simgear::SGReaderWriterOptions> options =
+        new simgear::SGReaderWriterOptions;
+    SGPropertyNode_ptr props = new SGPropertyNode;
+    props->getNode("/sim/rendering/static-lod/rough", true)->setDoubleValue(30000.0);
+    props->getNode("/sim/rendering/plod-minimum-expiry-time-secs", true)->setDoubleValue(60.0);
+    props->getNode("/sim/rendering/photoscenery/enabled", true)->setBoolValue(false);
+    options->setPropertyNode(props);
+    options->getDatabasePathList().clear();
+    options->getDatabasePathList().push_back("/assets");
+    string_list suffixes;
+    suffixes.push_back("Terrain");
+    options->setSceneryPathSuffixes(suffixes);
+    options->setPluginStringData("SimGear::FG_ROOT", "/assets/fgdata");
+    options->setPluginStringData("SimGear::LOD_RANGE_DETAILED", "10000");
+    options->setPluginStringData("SimGear::LOD_RANGE_ROUGH", "12000");
+    options->setPluginStringData("SimGear::LOD_RANGE_BARE", "30000");
+    options->setPluginStringData("SimGear::PAGED_LOD_EXPIRY", "60");
+    options->setPluginStringData("SimGear::USE_VBOS", "ON");
+
+    const std::string stgName = g_bucket->gen_index_str() + ".stg";
+    try {
+        g_tile = osgDB::readRefNodeFile(stgName, options.get());
+    } catch (const std::exception& e) {
+        std::printf("M4 FAIL: reading %s threw: %s\n", stgName.c_str(), e.what());
+        g_phase = 99;
+        return;
+    } catch (...) {
+        fail("reading stg threw an unknown exception");
+        return;
+    }
+    if (!g_tile) {
+        std::printf("M4 FAIL: SimGear could not load tile %s\n", stgName.c_str());
+        g_phase = 99;
+        return;
+    }
+    std::printf("M4 STG loaded\n");
+    g_phase = 2;
+}
+
+void phaseShadeTile()
+{
+    // Sun roughly overhead and a little to the south-west of the tile.
+    const SGGeod sunGeod =
+        SGGeod::fromDeg(kViewPos.getLongitudeDeg() - 30.0,
+                        kViewPos.getLatitudeDeg() - 30.0);
+    const SGVec3d sunCart = SGVec3d::fromGeod(sunGeod);
+    osg::Vec3 sunDir(sunCart.x(), sunCart.y(), sunCart.z());
+    sunDir.normalize();
+
+    TerrainVisitor visitor;
+    visitor.sunDir = sunDir;
+    g_tile->accept(visitor);
+    std::printf("M4 tile loaded: %u drawables, %u vertices\n",
+                visitor.drawables, visitor.vertices);
+    std::printf("M4 elevation range: %.0f .. %.0f m\n",
+                visitor.minElev, visitor.maxElev);
+
+    if (visitor.drawables == 0 || visitor.vertices == 0) {
+        fail("tile has no geometry");
+        return;
+    }
+    std::printf("M4 MESH OK\n");
+
+    // Frame the tile in ECEF: the camera sits above the tile centre and looks
+    // at it from the south-west.
+    const SGGeod centerGeod = g_bucket->get_center();
+    const SGVec3d centerCart = SGVec3d::fromGeod(centerGeod);
+    g_centre = osg::Vec3(centerCart.x(), centerCart.y(), centerCart.z());
+    g_up = g_centre;
+    g_up.normalize();
+    osg::Vec3 east = osg::Vec3(0.0f, 0.0f, 1.0f) ^ g_up;
+    east.normalize();
+    osg::Vec3 north = g_up ^ east;
+    north.normalize();
+    g_eye = g_centre + g_up * 12000.0f - east * 7000.0f - north * 9000.0f;
+    std::printf("M4 tile centre: lat %.4f, lon %.4f\n",
+                centerGeod.getLatitudeDeg(), centerGeod.getLongitudeDeg());
+    g_phase = 3;
+}
+
+void phaseStartViewer()
+{
+    g_root = new osg::Group;
+    g_root->addChild(g_tile.get());
+    g_tile = nullptr;
+    osg::Program* prog = new osg::Program;
+    prog->addShader(new osg::Shader(osg::Shader::VERTEX, kVertexShader));
+    prog->addShader(new osg::Shader(osg::Shader::FRAGMENT, kFragmentShader));
+    g_root->getOrCreateStateSet()->setAttributeAndModes(prog, osg::StateAttribute::ON);
+
+    g_viewer = new osgViewer::Viewer;
+    g_viewer->setThreadingModel(osgViewer::ViewerBase::SingleThreaded);
+    g_viewer->setSceneData(g_root);
+    g_viewer->setUpViewerAsEmbeddedInWindow(0, 0, 960, 600);
+
+    g_manip = new osgGA::TrackballManipulator;
+    g_manip->setHomePosition(g_eye, g_centre, g_up);
+    g_viewer->setCameraManipulator(g_manip);
+
+    osg::Camera* camera = g_viewer->getCamera();
+    camera->setViewport(new osg::Viewport(0, 0, 960, 600));
+    camera->setProjectionMatrixAsPerspective(45.0, 960.0 / 600.0, 20.0, 400000.0);
+    camera->setClearColor(osg::Vec4(0.05f, 0.07f, 0.10f, 1.0f));
+    g_viewer->home();
+    g_phase = 4;
+}
 
 void tick()
 {
+    switch (g_phase) {
+    case 0: phaseBoot(); return;
+    case 1: phaseLoadStg(); return;
+    case 2: phaseShadeTile(); return;
+    case 3: phaseStartViewer(); return;
+    case 99: return;
+    default: break;
+    }
+
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN ||
@@ -190,8 +352,13 @@ void tick()
     if (g_frame == 0) {
         GLint vp[4] = {0, 0, 0, 0};
         glGetIntegerv(GL_VIEWPORT, vp);
+        const GLenum err = glGetError();
         std::printf("M4 GL_VIEWPORT: %d %d %d %d, GL error: 0x%04x\n",
-                    vp[0], vp[1], vp[2], vp[3], glGetError());
+                    vp[0], vp[1], vp[2], vp[3], err);
+        if (err == GL_NO_ERROR)
+            std::printf("M4 OK: terrain tile in the render loop\n");
+        else
+            std::printf("M4 FAIL: GL error after first frame\n");
     }
     ++g_frame;
 }
@@ -208,15 +375,6 @@ int main()
         SDL_CreateWindow("FlightGear M4", 0, 0, 960, 600, SDL_WINDOW_OPENGL);
     SDL_GL_CreateContext(window);
 
-    const char* glVersion =
-        reinterpret_cast<const char*>(glGetString(GL_VERSION));
-    std::printf("M4 GL_VERSION: %s\n", glVersion ? glVersion : "(null)");
-
-    SGSceneFeatures* features = SGSceneFeatures::instance();
-    features->setTextureCacheActive(false);
-    features->setTextureCacheCompressionActive(false);
-    features->setVPBActive(false);
-
     // In a wasm build there is no dynamic plugin loading: register SimGear's
     // scenery readers explicitly, as M3 does for AC3D. Order matters: osgDB
     // tries every registered reader for each file, and ReaderWriterSTG happily
@@ -228,109 +386,6 @@ int main()
     osgDB::Registry::instance()->addReaderWriter(
         new simgear::ReaderWriterSTG());
 
-    // FlightGear's tile manager starts from the view position and asks
-    // SimGear's SGBucket which 1/8 x 1/8 degree tile that is. We do the same
-    // rather than hard-coding a file name.
-    const SGGeod viewPos = SGGeod::fromDeg(11.05, 47.07); // Alps, south of Innsbruck
-    const SGBucket bucket(viewPos);
-    const std::string index = bucket.gen_index_str();
-    const std::string basePath = bucket.gen_base_path();
-    std::printf("M4 position: lat %.3f, lon %.3f\n", viewPos.getLatitudeDeg(), viewPos.getLongitudeDeg());
-    std::printf("M4 bucket: index %s, path %s\n", index.c_str(), basePath.c_str());
-
-    // The tile's .stg/.btg.gz live under /assets in the Emscripten filesystem,
-    // streamed over HTTP by the page before main() ran.
-    SGPropertyNode_ptr props = new SGPropertyNode;
-    props->getNode("/sim/rendering/static-lod/rough", true)->setDoubleValue(30000.0);
-    props->getNode("/sim/rendering/plod-minimum-expiry-time-secs", true)->setDoubleValue(60.0);
-    props->getNode("/sim/rendering/photoscenery/enabled", true)->setBoolValue(false);
-
-    osg::ref_ptr<simgear::SGReaderWriterOptions> options =
-        new simgear::SGReaderWriterOptions;
-    options->setPropertyNode(props);
-    options->getDatabasePathList().clear();
-    options->getDatabasePathList().push_back("/assets");
-    string_list suffixes;
-    suffixes.push_back("Terrain");
-    options->setSceneryPathSuffixes(suffixes);
-    options->setPluginStringData("SimGear::FG_ROOT", "/assets/fgdata");
-    options->setPluginStringData("SimGear::LOD_RANGE_DETAILED", "10000");
-    options->setPluginStringData("SimGear::LOD_RANGE_ROUGH", "12000");
-    options->setPluginStringData("SimGear::LOD_RANGE_BARE", "30000");
-    options->setPluginStringData("SimGear::PAGED_LOD_EXPIRY", "60");
-    options->setPluginStringData("SimGear::USE_VBOS", "ON");
-
-    const std::string stgName = index + ".stg";
-    std::printf("M4 loading %s\n", stgName.c_str());
-    osg::ref_ptr<osg::Node> tile =
-        osgDB::readRefNodeFile(stgName, options.get());
-    if (!tile) {
-        std::printf("M4 FAIL: SimGear could not load tile %s\n", stgName.c_str());
-        return 1;
-    }
-    std::printf("M4 STG loaded\n");
-
-    // Sun roughly overhead and a little to the south-west of the tile.
-    const SGGeod sunGeod =
-        SGGeod::fromDeg(viewPos.getLongitudeDeg() - 30.0, viewPos.getLatitudeDeg() - 30.0);
-    const SGVec3d sunCart = SGVec3d::fromGeod(sunGeod);
-    osg::Vec3 sunDir(sunCart.x(), sunCart.y(), sunCart.z());
-    sunDir.normalize();
-
-    TerrainVisitor visitor;
-    visitor.sunDir = sunDir;
-    tile->accept(visitor);
-    std::printf("M4 tile loaded: %u drawables, %u vertices\n",
-                visitor.drawables, visitor.vertices);
-    std::printf("M4 elevation range: %.0f .. %.0f m\n",
-                visitor.minElev, visitor.maxElev);
-
-    if (visitor.drawables == 0 || visitor.vertices == 0) {
-        std::printf("M4 FAIL: tile has no geometry\n");
-        return 1;
-    }
-    std::printf("M4 MESH OK\n");
-
-    osg::ref_ptr<osg::Group> root = new osg::Group;
-    root->addChild(tile.get());
-    osg::Program* prog = new osg::Program;
-    prog->addShader(new osg::Shader(osg::Shader::VERTEX, kVertexShader));
-    prog->addShader(new osg::Shader(osg::Shader::FRAGMENT, kFragmentShader));
-    root->getOrCreateStateSet()->setAttributeAndModes(prog, osg::StateAttribute::ON);
-
-    // Frame the tile in ECEF: the camera sits above the tile centre and looks
-    // at it from the south-west.
-    const SGGeod centerGeod = bucket.get_center();
-    const SGVec3d centerCart = SGVec3d::fromGeod(centerGeod);
-    const osg::Vec3 centre(centerCart.x(), centerCart.y(), centerCart.z());
-    osg::Vec3 up = centre;
-    up.normalize();
-    osg::Vec3 east = osg::Vec3(0.0f, 0.0f, 1.0f) ^ up;
-    east.normalize();
-    osg::Vec3 north = up ^ east;
-    north.normalize();
-    const osg::Vec3 eye =
-        centre + up * 12000.0f - east * 7000.0f - north * 9000.0f;
-    std::printf("M4 tile centre: lat %.4f, lon %.4f\n",
-                centerGeod.getLatitudeDeg(), centerGeod.getLongitudeDeg());
-
-    g_viewer = new osgViewer::Viewer;
-    g_viewer->setThreadingModel(osgViewer::ViewerBase::SingleThreaded);
-    g_viewer->setSceneData(root);
-    g_viewer->setUpViewerAsEmbeddedInWindow(0, 0, 960, 600);
-
-    osg::ref_ptr<osgGA::TrackballManipulator> manip =
-        new osgGA::TrackballManipulator;
-    manip->setHomePosition(eye, centre, up);
-    g_viewer->setCameraManipulator(manip);
-
-    osg::Camera* camera = g_viewer->getCamera();
-    camera->setViewport(new osg::Viewport(0, 0, 960, 600));
-    camera->setProjectionMatrixAsPerspective(45.0, 960.0 / 600.0, 20.0, 400000.0);
-    camera->setClearColor(osg::Vec4(0.05f, 0.07f, 0.10f, 1.0f));
-    g_viewer->home();
-
-    std::printf("M4 OK: terrain tile in the render loop\n");
     emscripten_set_main_loop(tick, -1, 0);
     return 0;
 }

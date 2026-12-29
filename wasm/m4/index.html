@@ -148,10 +148,12 @@
 
   async function startApplication() {
     progress(0.05, 'fetching wasm module');
+    // Mirror runtime output to the browser console as well, so the capture
+    // harness sees progress live even if the wasm main thread later blocks.
     const mod = await FGModule({
       canvas: document.getElementById('canvas'),
-      print: (t) => log(t),
-      printErr: (t) => log(t, 'err'),
+      print: (t) => { console.log(t); log(t); },
+      printErr: (t) => { console.error(t); log(t, 'err'); },
       locateFile: (p) => p,
     });
     progress(0.5, 'loading terrain tile');
