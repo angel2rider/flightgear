@@ -1025,7 +1025,7 @@ jobs:
             -o m4/terrain.js \
             -Losg-install/lib -Losg-install/lib/osgPlugins-3.6.5 -Lsg-install/lib \
             -lSimGearScene -lSimGearCore \
-            -losgViewer -losgDB -losgGA -losgUtil -losgText -losg -lOpenThreads \
+            -losgViewer -losgDB -losgGA -losgUtil -losgText -losgTerrain -losgSim -losgParticle -losg -lOpenThreads \
             -losgdb_osg -losgdb_rgb -losgdb_png -losgdb_serializers_osg \
             deps-install/lib/liblzma.a deps-install/lib/libcares.a deps-install/lib/libcurl.a \
             shim-getrandom.o shim-pthread.o 2>&1 | tee m4-build.log

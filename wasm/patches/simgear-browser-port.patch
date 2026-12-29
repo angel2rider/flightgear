@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index af4ae11..4d5a047 100644
+index a2de797..cd4201b 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -98,6 +98,7 @@ set(SYSTEM_UDNS OFF)
@@ -10,7 +10,7 @@ index af4ae11..4d5a047 100644
  option(ENABLE_CYCLONE   "Set to ON to build SimGear with Cyclone Data Distribution Service support" ON)
  option(ENABLE_GDAL      "Set to ON to build SimGear with GDAL support" OFF)
  option(ENABLE_TESTS     "Set to OFF to disable building SimGear's test applications" ON)
-@@ -454,7 +455,10 @@ include(CheckCXXFeatures)
+@@ -461,7 +462,10 @@ include(CheckCXXFeatures)
  
  add_definitions(-DHAVE_CONFIG_H)
  
@@ -23,10 +23,10 @@ index af4ae11..4d5a047 100644
  # configure a header file to pass some of the CMake settings
  # to the source code
 diff --git a/simgear/CMakeLists.txt b/simgear/CMakeLists.txt
-index 7a2f739..41e9841 100644
+index f72608a..2b12277 100644
 --- a/simgear/CMakeLists.txt
 +++ b/simgear/CMakeLists.txt
-@@ -54,6 +54,13 @@ foreach( mylibfolder
+@@ -54,9 +54,39 @@ foreach( mylibfolder
  
      )
  
@@ -40,7 +40,33 @@ index 7a2f739..41e9841 100644
      add_subdirectory(${mylibfolder})
  endforeach( mylibfolder )
  
-@@ -202,10 +209,13 @@ if(NOT SIMGEAR_HEADLESS)
++# animation.cxx (always part of SimGearScene) calls ShaderVG's OpenVG warp
++# helper, but the ShaderVG sources are normally added by canvas/CMakeLists.
++# Keep them in when the canvas itself is excluded.
++if (TARGET SimGearScene AND NOT SIMGEAR_WITH_CANVAS)
++    target_sources(SimGearScene PRIVATE
++        canvas/ShaderVG/src/shaders.c
++        canvas/ShaderVG/src/shArrays.c
++        canvas/ShaderVG/src/shContext.c
++        canvas/ShaderVG/src/shExtensions.c
++        canvas/ShaderVG/src/shGeometry.c
++        canvas/ShaderVG/src/shImage.c
++        canvas/ShaderVG/src/shPaint.c
++        canvas/ShaderVG/src/shParams.c
++        canvas/ShaderVG/src/shPath.c
++        canvas/ShaderVG/src/shPipeline.c
++        canvas/ShaderVG/src/shVectors.c
++        canvas/ShaderVG/src/shVgu.c)
++    target_include_directories(SimGearScene PRIVATE ${PROJECT_SOURCE_DIR}/simgear/canvas/ShaderVG/include)
++    if (HAVE_INTTYPES_H)
++        target_compile_definitions(SimGearScene PRIVATE HAVE_INTTYPES_H)
++    endif()
++endif()
++
+ set(HEADERS compiler.h constants.h sg_inlines.h ${PROJECT_BINARY_DIR}/simgear/version.h)
+ install (FILES ${HEADERS}  DESTINATION include/simgear/)
+ 
+@@ -209,10 +239,13 @@ if(NOT SIMGEAR_HEADLESS)
          target_include_directories(SimGearScene PRIVATE ${OPENAL_INCLUDE_DIR} )
      endif()
  
@@ -84,10 +110,10 @@ index 87e8716..bba2551 100644
 +    )
 +endif()
 diff --git a/simgear/misc/strutils.cxx b/simgear/misc/strutils.cxx
-index e484773..19777ce 100644
+index 5ec4911..e02bcf3 100644
 --- a/simgear/misc/strutils.cxx
 +++ b/simgear/misc/strutils.cxx
-@@ -1311,6 +1311,22 @@ string sanitizePrintfFormat(const string& input)
+@@ -1356,6 +1356,22 @@ string sanitizePrintfFormat(const string& input)
      return input;
  }
  
@@ -110,7 +136,7 @@ index e484773..19777ce 100644
  std::string error_string(int errnum)
  {
    char buf[512];                // somewhat arbitrary...
-@@ -1324,7 +1340,11 @@ std::string error_string(int errnum)
+@@ -1369,7 +1385,11 @@ std::string error_string(int errnum)
    // Always makes the string in 'buf' null-terminated
    retcode = strerror_s(buf, sizeof(buf), errnum);
  #elif defined(_GNU_SOURCE)
