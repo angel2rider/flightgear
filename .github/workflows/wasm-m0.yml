@@ -18,6 +18,9 @@ env:
   LZMA_VERSION: '5.4.6'
   CURL_VERSION: '8.11.1'
   CARES_VERSION: '1.34.4'
+  # SimGear's ArchiveVFS work (Dec 2026) added a hard dependency on
+  # nlohmann_json >= 3.10.0; it is header-only, so a plain install is enough.
+  NLOHMANN_VERSION: '3.11.3'
   # SimGear refuses upstream OpenSceneGraph outright: it checks for
   # OPENSCENEGRAPH_FG_MAJOR_VERSION and an exact version match against its own,
   # so the port must build FlightGear's OSG fork, not the release tarball.
@@ -46,7 +49,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: deps-install
-          key: wasm-deps-lzma${{ env.LZMA_VERSION }}-curl${{ env.CURL_VERSION }}-cares${{ env.CARES_VERSION }}-emsdk${{ env.EMSDK_VERSION }}-v3
+          key: wasm-deps-lzma${{ env.LZMA_VERSION }}-curl${{ env.CURL_VERSION }}-cares${{ env.CARES_VERSION }}-json${{ env.NLOHMANN_VERSION }}-emsdk${{ env.EMSDK_VERSION }}-v4
 
       - name: Build liblzma for wasm
         if: steps.deps-cache.outputs.cache-hit != 'true'
@@ -139,6 +142,28 @@ jobs:
           emmake cmake --build wasm-build -j"$(nproc)"
           emmake cmake --install wasm-build
           ls -la "$GITHUB_WORKSPACE/deps-install/lib"
+
+      - name: Build nlohmann_json for wasm
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          # SimGear now does find_package(nlohmann_json 3.10.0 REQUIRED) and
+          # links nlohmann_json::nlohmann_json into SimGearCore. Install the
+          # package config + header so the target exists.
+          curl -fsSL -o json.tar.xz "https://github.com/nlohmann/json/releases/download/v${NLOHMANN_VERSION}/json.tar.xz"
+          tar xf json.tar.xz   # extracts to ./json
+          cd json
+          emcmake cmake -S . -B wasm-build \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/deps-install" \
+            -DJSON_BuildTests=OFF \
+            -DJSON_Install=ON \
+            -DBUILD_TESTING=OFF
+          emmake cmake --build wasm-build
+          emmake cmake --install wasm-build
+          ls -la "$GITHUB_WORKSPACE/deps-install/include/nlohmann"
+          find "$GITHUB_WORKSPACE/deps-install" -name 'nlohmann_jsonConfig.cmake'
 
       - name: Upload wasm deps
         uses: actions/upload-artifact@v4
